@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants as fsConstants, existsSync } from 'node:fs'
 import {
+  access,
   chmod,
   copyFile,
   mkdir,
@@ -9,10 +10,19 @@ import {
   readdir,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildAlphaPds } from './build-alpha-pds.js'
 import type { PdsBuildReceipt, PdsSourcePin } from './build-alpha-pds.js'
@@ -38,7 +48,9 @@ import type {
 } from './rules.js'
 
 export const MEMBER_PDS_IMAGE =
-  'ghcr.io/bluesky-social/atproto:pds-spaces-alpha@sha256:7edcfdfe1c6e2638de00b1d718d8702bce321389595711aab9f8008b3e269350'
+  'ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93'
+export const ORDINARY_PDS_IMAGE =
+  'ghcr.io/bluesky-social/pds:0.4.208@sha256:637083d9369dff85946fbcc12ae5fcce482322ff315d70c4b6004a0be9654bc8'
 
 const harnessDirectory = dirname(fileURLToPath(import.meta.url))
 const referencePdsSuites = new Set([
@@ -46,7 +58,7 @@ const referencePdsSuites = new Set([
   'rust-production-interop',
   'november-interop',
 ])
-const NOVEMBER_INSPECTOR_OWNER_HANDLE = 'user1.pds-space1.atmosbox.test'
+const NOVEMBER_INSPECTOR_OWNER_HANDLE = 'user1.pds1.atmosbox.test'
 
 /**
  * Suites that are written but never run by default: each refuses to start
@@ -60,10 +72,12 @@ export const PREPARED_SUITE_IDS: ReadonlySet<string> = new Set([
 const rustProbeSuites = new Set(['rust-production-interop'])
 interface SourcePins {
   atmosphereInABox: {
+    version: string
     url: string
     revision: string
-    sha256: Record<string, string>
-    archivePaths: string[]
+    releaseUrl: string
+    assets: Record<string, string>
+    pdsImage: string
   }
 }
 
@@ -89,6 +103,7 @@ interface Options {
   evidenceMode: 'review' | 'ci'
   reviewReceipt?: string
   pdsImageDigest?: string
+  aiabBin?: string
 }
 
 /**
@@ -119,6 +134,7 @@ export function parseOptions(args: string[]): Options {
     '--report-dir': 'reportDirectory',
     '--review-receipt': 'reviewReceipt',
     '--pds-image-digest': 'pdsImageDigest',
+    '--aiab-bin': 'aiabBin',
   }
   const options: Partial<Options> = {}
   let ciEvidence = false
@@ -154,6 +170,8 @@ export function parseOptions(args: string[]): Options {
     throw new Error('--review-receipt is required outside GitHub Actions')
   if (options.reviewReceipt && !isAbsolute(options.reviewReceipt))
     throw new Error('reviewReceipt must be an absolute path')
+  if (options.aiabBin && !isAbsolute(options.aiabBin))
+    throw new Error('aiabBin must be an absolute path')
   return ciEvidence
     ? ({ ...options, evidenceMode: 'ci' } as Options)
     : ({ ...options, evidenceMode: 'review' } as Options)
@@ -255,50 +273,115 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return (await command('git', args, cwd)).output.trim()
 }
 
-export interface PinnedCheckout {
-  checkout: string
-  acquisition?: string
+function aiabAssetName(version: string): string {
+  const osMap: Partial<Record<NodeJS.Platform, string>> = {
+    linux: 'linux',
+    darwin: 'darwin',
+  }
+  const archMap: Partial<Record<NodeJS.Architecture, string>> = {
+    x64: 'amd64',
+    arm64: 'arm64',
+  }
+  const os = osMap[process.platform]
+  const arch = archMap[process.arch]
+  if (!os || !arch)
+    throw new Error(
+      `Unsupported platform for AiaB v${version}: ${process.platform}/${process.arch}`,
+    )
+  return `aiab_v${version}_${os}_${arch}.tar.gz`
 }
 
-export async function pinnedCheckout(
-  path: string,
-  pin: {
-    url: string
-    revision: string
-    sha256: Record<string, string>
-  },
-): Promise<PinnedCheckout> {
-  let checkout = path
-  let acquisition: string | undefined
-  try {
-    if (!existsSync(checkout)) {
-      acquisition = await mkdtemp(join(tmpdir(), 'stratos-aiab-source-'))
-      checkout = join(acquisition, 'atmosphereinabox')
-      await command(
-        'git',
-        ['clone', '--no-checkout', pin.url, checkout],
-        acquisition,
-      )
-      await command('git', ['fetch', 'origin', pin.revision], checkout)
-      await command('git', ['checkout', '--detach', pin.revision], checkout)
+async function findExecutableOnPath(
+  name: string,
+  envPath: string,
+): Promise<string | undefined> {
+  for (const dir of envPath.split(delimiter)) {
+    if (!dir) continue
+    const candidate = join(dir, name)
+    try {
+      await access(candidate, fsConstants.X_OK)
+      return candidate
+    } catch {
+      continue
     }
-    if (
-      (await git(checkout, 'rev-parse', '--show-toplevel')) !==
-        (await realpath(checkout)) ||
-      (await git(checkout, 'rev-parse', 'HEAD')) !== pin.revision ||
-      (await git(checkout, 'status', '--porcelain', '--untracked-files=all'))
-    ) {
-      throw new Error('AiaB source is not the clean pinned checkout')
-    }
-    for (const [path, expected] of Object.entries(pin.sha256)) {
-      if ((await sha256File(join(checkout, path))) !== expected)
-        throw new Error(`Pinned AiaB ${path} hash differs`)
-    }
-    return { checkout, acquisition }
-  } catch (error) {
-    if (acquisition) await rm(acquisition, { recursive: true, force: true })
-    throw error
   }
+  return undefined
+}
+
+export interface ResolvedAiabBinary {
+  bin: string
+  versionOutput: string
+}
+
+export async function resolveAiabBinary(
+  sandboxDirectory: string,
+  pin: SourcePins['atmosphereInABox'],
+  explicitBin?: string,
+  envPath = process.env.PATH ?? '',
+): Promise<ResolvedAiabBinary> {
+  if (pin.pdsImage !== MEMBER_PDS_IMAGE)
+    throw new Error('Pinned AiaB pdsImage does not match MEMBER_PDS_IMAGE')
+  let bin: string
+  if (explicitBin) {
+    if (!existsSync(explicitBin))
+      throw new Error(`AiaB binary not found at ${explicitBin}`)
+    bin = explicitBin
+  } else {
+    const onPath = await findExecutableOnPath('aiab', envPath)
+    if (onPath) {
+      bin = onPath
+    } else {
+      const assetName = aiabAssetName(pin.version)
+      const expectedSha = pin.assets[assetName]
+      if (!expectedSha)
+        throw new Error(`No SHA-256 pin recorded for AiaB asset ${assetName}`)
+      const cacheDir = join(sandboxDirectory, `aiab-v${pin.version}`)
+      const cachedBin = join(cacheDir, 'aiab')
+      const cachedTar = join(cacheDir, assetName)
+      const hasValidCache =
+        existsSync(cachedBin) &&
+        existsSync(cachedTar) &&
+        (await sha256File(cachedTar)) === expectedSha
+      if (!hasValidCache) {
+        await mkdir(cacheDir, { recursive: true, mode: 0o700 })
+        const response = await fetch(`${pin.releaseUrl}/${assetName}`)
+        if (!response.ok)
+          throw new Error(
+            `Failed to download AiaB ${assetName}: HTTP ${response.status}`,
+          )
+        const bytes = Buffer.from(await response.arrayBuffer())
+        await writeFile(cachedTar, bytes, { mode: 0o600 })
+        if ((await sha256File(cachedTar)) !== expectedSha) {
+          await rm(cachedTar, { force: true })
+          throw new Error(`Downloaded AiaB ${assetName} SHA-256 differs`)
+        }
+        const extractDir = await mkdtemp(join(cacheDir, 'extract-'))
+        try {
+          await command('tar', ['-xzf', cachedTar, '-C', extractDir], cacheDir)
+          const extracted = await listRelativeFiles(extractDir)
+          const match = extracted.find((rel) => basename(rel) === 'aiab')
+          if (!match)
+            throw new Error(
+              `Downloaded AiaB ${assetName} does not contain an aiab binary`,
+            )
+          await copyFile(join(extractDir, match), cachedBin)
+          await chmod(cachedBin, 0o755)
+        } finally {
+          await rm(extractDir, { recursive: true, force: true })
+        }
+      }
+      bin = cachedBin
+    }
+  }
+  const versionOutput = (
+    await command(bin, ['--version'], dirname(bin))
+  ).output.trim()
+  const expectedVersion = `aiab version v${pin.version}`
+  if (versionOutput !== expectedVersion)
+    throw new Error(
+      `Expected ${expectedVersion}, got: ${versionOutput || '(empty)'}`,
+    )
+  return { bin, versionOutput }
 }
 
 export function sanitizeOutput(output: string): string {
@@ -422,12 +505,29 @@ export async function ensureSeparatePaths(options: Options): Promise<void> {
   }
 }
 
+async function listRelativeFiles(
+  root: string,
+  prefix = '',
+): Promise<string[]> {
+  const entries = await readdir(join(root, prefix), { withFileTypes: true })
+  const files: string[] = []
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (entry.isDirectory()) {
+      files.push(...(await listRelativeFiles(root, rel)))
+    } else if (entry.isFile()) {
+      files.push(rel)
+    }
+  }
+  return files
+}
+
 async function exportSources(
-  sandboxCheckout: string,
+  aiab: ResolvedAiabBinary,
   source: string,
   candidate: string,
   workspace: string,
-  pins: SourcePins,
+  env: NodeJS.ProcessEnv,
 ): Promise<{
   atmosphereFingerprint: string
   templateHashes: Record<string, string>
@@ -436,21 +536,15 @@ async function exportSources(
   const stratos = join(workspace, 'stratos')
   await mkdir(atmosphere)
   await mkdir(stratos)
-  const archive = join(workspace, 'aiab-source.tar')
-  await command(
-    'git',
-    [
-      'archive',
-      '--format=tar',
-      '--output',
-      archive,
-      pins.atmosphereInABox.revision,
-      ...pins.atmosphereInABox.archivePaths,
-    ],
-    sandboxCheckout,
-  )
-  const atmosphereFingerprint = await sha256File(archive)
-  await command('tar', ['-xf', archive, '-C', atmosphere], workspace)
+  await command(aiab.bin, ['init', '.'], atmosphere, env)
+  const extractedFiles = (await listRelativeFiles(atmosphere)).sort()
+  const fingerprint = createHash('sha256')
+  fingerprint.update(`${aiab.versionOutput}\n`)
+  for (const file of extractedFiles) {
+    const fileHash = await sha256File(join(atmosphere, file))
+    fingerprint.update(`${file}\0${fileHash}\n`)
+  }
+  const atmosphereFingerprint = fingerprint.digest('hex')
   const candidateArchive = join(workspace, 'candidate-source.tar')
   await command(
     'git',
@@ -492,6 +586,12 @@ export async function installAtmosphereAssets(
   const pdsTemplate = await readFile(pdsPath, 'utf8')
   if (pdsTemplate.split(MEMBER_PDS_IMAGE).length !== 2)
     throw new Error('Pinned AiaB spaces PDS image is missing or ambiguous')
+  const stackSource = await readFile(
+    join(assets, 'stacks/feedgen-ng-e2e.yaml'),
+    'utf8',
+  )
+  if (stackSource.split(ORDINARY_PDS_IMAGE).length !== 2)
+    throw new Error('Pinned ordinary PDS image is missing or ambiguous')
   const componentsPath = join(atmosphere, 'stacks/components.json')
   const componentsData = JSON.parse(
     await readFile(componentsPath, 'utf8'),
@@ -616,26 +716,13 @@ export async function runSandbox(
       options.pdsImageDigest,
       novemberSources,
     )
-  const sandbox = await pinnedCheckout(
+  const aiab = await resolveAiabBinary(
     options.sandboxDirectory,
     pins.atmosphereInABox,
+    options.aiabBin,
   )
-  const sandboxCheckout = sandbox.checkout
-  try {
-    await mkdir(options.reportDirectory, { recursive: false, mode: 0o700 })
-  } catch (error) {
-    if (sandbox.acquisition)
-      await rm(sandbox.acquisition, { recursive: true, force: true })
-    throw error
-  }
-  let workspace: string
-  try {
-    workspace = await mkdtemp(join(tmpdir(), 'stratos-spaces-alignment-'))
-  } catch (error) {
-    if (sandbox.acquisition)
-      await rm(sandbox.acquisition, { recursive: true, force: true })
-    throw error
-  }
+  await mkdir(options.reportDirectory, { recursive: false, mode: 0o700 })
+  const workspace = await mkdtemp(join(tmpdir(), 'stratos-spaces-alignment-'))
   const projectName = `stratos-${randomUUID().replaceAll('-', '').slice(0, 12)}`
   const atmosphere = join(workspace, 'atmosphereinabox')
   const composeFile = join(atmosphere, 'compose.yaml')
@@ -679,43 +766,22 @@ export async function runSandbox(
   }
   try {
     await mkdir(dockerConfig, { mode: 0o700 })
+    if (basename(aiab.bin) === 'aiab') {
+      childEnvironment.PATH = `${dirname(aiab.bin)}${delimiter}${childEnvironment.PATH ?? ''}`
+    } else {
+      const binDir = join(workspace, 'bin')
+      await mkdir(binDir, { mode: 0o700 })
+      await symlink(aiab.bin, join(binDir, 'aiab'))
+      childEnvironment.PATH = `${binDir}${delimiter}${childEnvironment.PATH ?? ''}`
+    }
     failedStep = 'export-sources'
     const { atmosphereFingerprint, templateHashes } = await exportSources(
-      sandboxCheckout,
+      aiab,
       source,
       candidate,
       workspace,
-      pins,
+      childEnvironment,
     )
-    failedStep = 'detect-docker-security'
-    const securityOptions = JSON.parse(
-      (
-        await command(
-          'docker',
-          ['info', '--format', '{{json .SecurityOptions}}'],
-          atmosphere,
-          childEnvironment,
-        )
-      ).output,
-    ) as unknown
-    if (
-      !Array.isArray(securityOptions) ||
-      !securityOptions.every((item) => typeof item === 'string')
-    )
-      throw new Error('Docker security options are invalid')
-    if (securityOptions.some((item: string) => item === 'name=rootless')) {
-      const rendererPath = join(atmosphere, 'lib/components.mjs')
-      const renderer = await readFile(rendererPath, 'utf8')
-      const runnerUser =
-        'runner.user = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`'
-      if (renderer.split(runnerUser).length !== 2)
-        throw new Error('AiaB runner user setting is missing or ambiguous')
-      await writeFile(
-        rendererPath,
-        renderer.replace(runnerUser, "runner.user = '0:0'"),
-      )
-      templateHashes['lib/components.mjs'] = await sha256File(rendererPath)
-    }
     if (suites.some((suite) => referencePdsSuites.has(suite.id))) {
       failedStep = 'build-reference-pds'
       const referencePin = referenceHostPin(novemberSources)
@@ -793,14 +859,16 @@ export async function runSandbox(
         .split('\n')
         .map((line) => `  ${line}`)
         .join('\n')
+      const ownerOrigin = `https://${NOVEMBER_INSPECTOR_OWNER_HANDLE}`
+      const withWebapp = stack.replace('\nvolumes:\n', `\n${service}\n\nvolumes:\n`)
       await writeFile(
         stackPath,
-        stack
-          .replace('\nvolumes:\n', `\n${service}\n\nvolumes:\n`)
-          .replace(
-            'IDENTITY_PRIVATE_ORIGINS: ',
-            `IDENTITY_PRIVATE_ORIGINS: https://${NOVEMBER_INSPECTOR_OWNER_HANDLE},`,
-          ),
+        withWebapp.includes(ownerOrigin)
+          ? withWebapp
+          : withWebapp.replace(
+              'IDENTITY_PRIVATE_ORIGINS: ',
+              `IDENTITY_PRIVATE_ORIGINS: ${ownerOrigin},`,
+            ),
       )
 
       const definitionPath = join(
@@ -909,14 +977,9 @@ export async function runSandbox(
         ),
       )
     }
-    await runStep('install', 'deno', ['task', 'install'])
-    await runStep('create', 'deno', [
-      'task',
-      'sandbox',
+    await runStep('create', aiab.bin, [
       'create',
       '--pds',
-      '1',
-      '--pds-space',
       '1',
       '--users-per-pds',
       '2',
@@ -937,39 +1000,34 @@ export async function runSandbox(
         'Pinned sandbox domain differs from the OAuth route templates',
       )
     const pdsSecrets = JSON.parse(
-      await readFile(join(atmosphere, 'state/pds-space1.secrets.json'), 'utf8'),
+      await readFile(join(atmosphere, 'state/pds1.secrets.json'), 'utf8'),
     ) as { adminPassword: string }
     await writeFile(
       join(atmosphere, 'state/browser-pds-admin'),
       pdsSecrets.adminPassword,
       { mode: 0o444 },
     )
+    const secretFilesDir = join(
+      atmosphere,
+      'state/apps/feedgen-ng-e2e/secret-files',
+    )
+    const ordinarySecretName = existsSync(
+      join(secretFilesDir, 'feedgen-e2e-ordinary-admin'),
+    )
+      ? 'feedgen-e2e-ordinary-admin'
+      : 'ordinary-admin-password'
     const applicationSecrets = [
       'feedgen-e2e-browser-password',
       'feedgen-e2e-signing-key',
       'feedgen-e2e-storage-key',
-    ].map((secret) =>
-      join(atmosphere, 'state/apps/feedgen-ng-e2e/secret-files', secret),
-    )
+      ordinarySecretName,
+    ].map((secret) => join(secretFilesDir, secret))
     await labelContainerFiles(
       [join(atmosphere, 'state/browser-pds-admin'), ...applicationSecrets],
       atmosphere,
     )
-    await runStep('check', 'deno', ['task', 'sandbox', 'check'])
-    await runStep('build-tools', 'docker', [
-      'compose',
-      '--file',
-      composeFile,
-      '--project-name',
-      projectName,
-      '--project-directory',
-      atmosphere,
-      '--progress',
-      'plain',
-      'build',
-      'runner',
-    ])
-    await runStep('up', 'deno', ['task', 'sandbox', 'up', '--build'])
+    await runStep('check', aiab.bin, ['check'])
+    await runStep('up', aiab.bin, ['up', '--build'])
     failedStep = 'verify-pds-images'
     const inspectService = async (service: string, image: string) => {
       const container = (
@@ -1013,15 +1071,24 @@ export async function runSandbox(
         throw new Error(`Running ${service} image does not match ${image}`)
       return actual
     }
-    const memberImageId = await inspectService('pds-space1', MEMBER_PDS_IMAGE)
+    const memberImageId = await inspectService('pds1', MEMBER_PDS_IMAGE)
+    const ordinaryImageId = await inspectService(
+      'feedgen-e2e-pds-ordinary',
+      ORDINARY_PDS_IMAGE,
+    )
     const referenceImageId = referencePds
       ? await inspectService('feedgen-e2e-pds-reference', referencePds.imageId)
       : undefined
     pdsServices = {
       primary: {
-        service: 'pds-space1',
+        service: 'pds1',
         image: MEMBER_PDS_IMAGE,
         imageId: memberImageId,
+      },
+      ordinary: {
+        service: 'feedgen-e2e-pds-ordinary',
+        image: ORDINARY_PDS_IMAGE,
+        imageId: ordinaryImageId,
       },
       ...(referencePds
         ? {
@@ -1033,14 +1100,14 @@ export async function runSandbox(
           }
         : {}),
     }
-    await runStep('seed', 'deno', ['task', 'sandbox', 'seed'])
+    await runStep('seed', aiab.bin, ['seed'])
     failedStep = 'prepare-browser-accounts'
     const state = JSON.parse(
       await readFile(join(atmosphere, 'state/accounts.json'), 'utf8'),
     ) as {
       accounts?: Record<string, { did?: string; password?: string }>
     }
-    const ordinaryAccounts = Object.fromEntries(
+    const spacesAccounts = Object.fromEntries(
       Object.entries(state.accounts ?? {})
         .filter(([handle]) => /^user[12]\.pds1\./.test(handle))
         .map(([handle, account]) => [
@@ -1049,18 +1116,18 @@ export async function runSandbox(
         ]),
     )
     if (
-      Object.keys(ordinaryAccounts).length !== 2 ||
-      Object.values(ordinaryAccounts).some(
+      Object.keys(spacesAccounts).length !== 2 ||
+      Object.values(spacesAccounts).some(
         (account) => !account.did || !account.password,
       )
     ) {
-      throw new Error('AiaB did not seed both ordinary PDS accounts')
+      throw new Error('AiaB did not seed both spaces PDS accounts')
     }
-    const accounts = { ...ordinaryAccounts }
+    const accounts = { ...spacesAccounts }
     if (options.suite === 'november-interop') {
       const owner = state.accounts?.[NOVEMBER_INSPECTOR_OWNER_HANDLE]
       if (!owner?.did || !owner.password)
-        throw new Error('AiaB did not seed the alpha PDS inspector owner')
+        throw new Error('AiaB did not seed the spaces PDS inspector owner')
       accounts[NOVEMBER_INSPECTOR_OWNER_HANDLE] = {
         did: owner.did,
         password: owner.password,
@@ -1230,8 +1297,6 @@ export async function runSandbox(
     )
     if (cleanup.status !== 'failed')
       await rm(workspace, { recursive: true, force: true })
-    if (sandbox.acquisition)
-      await rm(sandbox.acquisition, { recursive: true, force: true })
     throw gateError
   }
 
@@ -1241,8 +1306,6 @@ export async function runSandbox(
     { mode: 0o600 },
   )
   await rm(workspace, { recursive: true, force: true })
-  if (sandbox.acquisition)
-    await rm(sandbox.acquisition, { recursive: true, force: true })
 }
 
 export async function enforceReportContents(directory: string): Promise<void> {

@@ -1,4 +1,4 @@
-FROM atmosbox-tools:local
+FROM node:26-alpine
 
 USER root
 COPY stacks/feedgen-ng-local/feedgen-identity.mjs /app/feedgen-identity.mjs

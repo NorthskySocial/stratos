@@ -20,28 +20,6 @@ const definition = {
     {
       service,
       environment: [],
-      buildArguments: [
-        {
-          name: 'VITE_STRATOS_SERVICE_DID',
-          source: { kind: 'web-did', host: 'stratos-e2e' },
-        },
-        {
-          name: 'VITE_STRATOS_URL',
-          source: { kind: 'host-url', host: 'stratos-e2e' },
-        },
-        {
-          name: 'VITE_ATPROTO_HANDLE_RESOLVER',
-          source: { kind: 'host-url', host: 'pds-space1' },
-        },
-        {
-          name: 'VITE_PLC_DIRECTORY',
-          source: { kind: 'host-url', host: 'plc' },
-        },
-        {
-          name: 'VITE_FEEDGEN_DID',
-          source: { kind: 'web-did', host: 'feedgen-e2e' },
-        },
-      ],
     },
   ],
   routes: [
@@ -62,6 +40,11 @@ const compose = `services:
       context: ../stratos
       dockerfile: webapp/Dockerfile
       args:
+        VITE_STRATOS_SERVICE_DID: did:web:stratos-e2e.atmosbox.test
+        VITE_STRATOS_URL: https://stratos-e2e.atmosbox.internal
+        VITE_ATPROTO_HANDLE_RESOLVER: https://pds1.atmosbox.test
+        VITE_PLC_DIRECTORY: https://plc.atmosbox.test
+        VITE_FEEDGEN_DID: did:web:feedgen-e2e.atmosbox.test
         VITE_FEEDGEN_FEED: general
         VITE_WEBAPP_URL: https://webapp-e2e.atmosbox.internal
     read_only: true
@@ -103,13 +86,13 @@ export const suite: ScenarioSuite = {
       `${JSON.stringify(definition, null, 2)}\n`,
     )
     await context.runCommand(
-      'deno',
-      ['task', 'sandbox', 'apply', '--app', appId],
+      'aiab',
+      ['apply', '--app', appId],
       context.sandboxDirectory,
     )
     await context.runCommand(
-      'deno',
-      ['task', 'sandbox', 'up', '--build'],
+      'aiab',
+      ['up', '--build'],
       context.sandboxDirectory,
     )
     await context.runCommand(
@@ -135,15 +118,11 @@ export const suite: ScenarioSuite = {
         '--project-directory',
         context.sandboxDirectory,
         'restart',
-        'pds-space1',
+        'pds1',
       ],
       context.sandboxDirectory,
     )
-    await context.runCommand(
-      'deno',
-      ['task', 'sandbox', 'up'],
-      context.sandboxDirectory,
-    )
+    await context.runCommand('aiab', ['up'], context.sandboxDirectory)
 
     const browserScript = fileURLToPath(
       new URL('./space-delete.browser.mjs', import.meta.url),

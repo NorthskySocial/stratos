@@ -1,4 +1,13 @@
 import {
+  createECDH,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  sign,
+  verify,
+} from 'node:crypto'
+import { createRequire } from 'node:module'
+import {
   mkdtemp,
   readFile,
   readdir,
@@ -8,10 +17,12 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { validateAssertions, validateSuite } from '../rules.js'
 import { suite } from './delegation-transport.js'
+import { verifyServiceAuth } from '../../../stratos-service/src/infra/auth/verifier.js'
 
 describe('delegation transport browser scenario', () => {
   it('passes the PDS URL to the OAuth session fetch contract', async () => {
@@ -25,7 +36,7 @@ describe('delegation transport browser scenario', () => {
     expect(end).toBeGreaterThan(start)
     const requestedSpace =
       'at:space/did:web:stratos-e2e.atmosbox.test/zone.stratos.space.feed/general'
-    const pdsUrl = 'https://pds-space1.atmosbox.test'
+    const pdsUrl = 'https://pds1.atmosbox.test'
     const session = {
       async fetchHandler(pathname: string | URL, init?: RequestInit) {
         const target = new URL(pathname, pdsUrl)
@@ -91,33 +102,88 @@ describe('delegation transport browser scenario', () => {
             '--rm',
             '--no-deps',
             '--entrypoint',
-            'deno',
+            'node',
             'feedgen-e2e-identity',
-            'run',
-            '--config=/app/deno.json',
-            '--cached-only',
-            '--allow-env=SANDBOX_DOMAIN',
-            '--allow-read=/run/sandbox-secrets/feedgen-signing-key',
-            '--allow-net=feedgen-e2e-stratos:3100',
-            expect.stringMatching(/^data:application\/javascript,/),
+            '--input-type=module',
+            '-e',
+            expect.any(String),
           ])
-          const script = decodeURIComponent(
-            args.at(-1)?.slice('data:application/javascript,'.length) ?? '',
-          )
-          expect(script).toContain('Secp256k1Keypair.import(signingKey)')
+          const script = args.at(-1) ?? ''
+          expect(script).toContain('normalizeLowS(signature)')
           expect(script).toContain("'zone.stratos.space.listRepos'")
           expect(script).toContain('requireEqual(admittedResponse.status, 200)')
           expect(script).toContain("'zone.stratos.space.getSpaceCredential'")
           expect(script).toContain("requireEqual(body.error, 'InvalidToken')")
           expect(script).not.toContain('DELEGATION_SIGNING_KEY')
-          expect(
-            args
-              .slice(0, -1)
-              .filter((arg) => arg.includes('feedgen-signing-key')),
-          ).toEqual(['--allow-read=/run/sandbox-secrets/feedgen-signing-key'])
+          expect(script).not.toContain('Deno.')
           expect(script).toContain(
-            "Deno.readTextFile('/run/sandbox-secrets/feedgen-signing-key')",
+            "readFile('/run/sandbox-secrets/feedgen-signing-key', 'utf8')",
           )
+          const jwtHelpers = runInNewContext(
+            `const SECP256K1_ORDER = ${script.match(/const SECP256K1_ORDER = ([^\n]+)/)![1]}\n${script.slice(script.indexOf('function requireEqual('), script.indexOf('\ntry {\n'))}\n({ serviceJwt })`,
+            {
+              Buffer,
+              BigInt,
+              Error,
+              JSON,
+              Math,
+              createECDH,
+              createPrivateKey,
+              createPublicKey,
+              randomBytes,
+              sign,
+              verify,
+            },
+          ) as {
+            serviceJwt: (
+              secretHex: string,
+              issuer: string,
+              audience: string,
+              method: string,
+            ) => string
+          }
+          const testKey = '01'.repeat(32)
+          const fromService = createRequire(
+            fileURLToPath(
+              new URL('../../../stratos-service/package.json', import.meta.url),
+            ),
+          )
+          const { Secp256k1Keypair } = fromService('@atproto/crypto') as {
+            Secp256k1Keypair: {
+              import(secret: string): Promise<{ did(): string }>
+            }
+          }
+          const keypair = await Secp256k1Keypair.import(testKey)
+          const issuer = 'did:web:feedgen-e2e.atmosbox.test'
+          const token = jwtHelpers.serviceJwt(
+            testKey,
+            issuer,
+            'did:web:stratos-e2e.atmosbox.test',
+            'zone.stratos.space.listRepos',
+          )
+          const verified = await verifyServiceAuth(
+            `Bearer ${token}`,
+            'did:web:stratos-e2e.atmosbox.test',
+            'zone.stratos.space.listRepos',
+            {
+              did: {
+                resolve: async (did: string) => ({
+                  id: did,
+                  verificationMethod: [
+                    {
+                      id: `${did}#atproto`,
+                      type: 'Multikey',
+                      controller: did,
+                      publicKeyMultibase: keypair
+                        .did()
+                        .slice('did:key:'.length),
+                    },
+                  ],
+                }),
+              },
+            } as unknown as Parameters<typeof verifyServiceAuth>[3],
+          )
+          expect(verified.iss).toBe(issuer)
           return `  ${JSON.stringify({ suite: 'delegation-service-bearer', assertions: [assertions.at(-1)] })}  \n`
         },
       })
