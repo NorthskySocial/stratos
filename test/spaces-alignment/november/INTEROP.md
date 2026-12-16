@@ -767,3 +767,20 @@ they ran against.
   origin, and the in-process service accepts the notice with either audience
   the reference PDS may use. No journey drives a real host's notice yet, and
   Stratos depends on none: the feed generator polls the member's PDS.
+
+## Post-merge PDS-custody likes verification
+
+Publishing `lexicons-spaces/zone/stratos/space/feed.json` to the DID named by
+`_lexicon.space.stratos.zone` and verifying `pds`-custody likes against the live
+spaces PDS release requires external credentials and network access
+(`docs/operator/november-upgrade.md`):
+
+1. Confirm the published `com.atproto.lexicon.schema` record for
+   `zone.stratos.space.feed` includes `"app.bsky.feed.like"` in `collections`.
+2. Authorize a `pds`-custody account with
+   `space:zone.stratos.space.feed?authority=<serviceDid>&collection=zone.stratos.feed.post&collection=app.bsky.feed.like&action=read&action=create&action=delete`
+   and confirm the spaces PDS does not reject it with `invalid_scope`.
+3. Create and delete an `app.bsky.feed.like` via
+   `com.atproto.space.createRecord` (with `validate: false`) and
+   `com.atproto.space.deleteRecord`, and confirm `zone.stratos.feedgen.getFeed`
+   updates `likeCount` and `viewer.like`.
