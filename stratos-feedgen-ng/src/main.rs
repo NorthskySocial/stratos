@@ -151,6 +151,7 @@ async fn run(config: FeedgenConfig) -> Result<(), Box<dyn std::error::Error>> {
         [
             "zone.stratos.feedgen.getFeed".to_owned(),
             "zone.stratos.feedgen.getBlob".to_owned(),
+            "zone.stratos.feedgen.getPosts".to_owned(),
         ],
         resolver as Arc<dyn stratos_feedgen_ng::auth::IdentityKeyResolver>,
     );

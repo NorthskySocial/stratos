@@ -3,10 +3,8 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReadToken {
     session_epoch: u64,
-    viewer: String,
-    viewer_epoch: u64,
-    boundary: String,
-    boundary_epoch: u64,
+    viewer: Option<(String, u64)>,
+    boundary_epochs: Vec<(String, u64)>,
     projection_epoch: u64,
     expires_at: u64,
 }
@@ -58,15 +56,33 @@ impl ReadAdmission {
         expires_at: u64,
         now: u64,
     ) -> Option<ReadToken> {
+        self.begin_boundaries(Some(viewer), &[boundary.to_owned()], expires_at, now)
+    }
+
+    pub fn begin_boundaries(
+        &self,
+        viewer: Option<&str>,
+        boundaries: &[String],
+        expires_at: u64,
+        now: u64,
+    ) -> Option<ReadToken> {
         if !self.session_open || now >= expires_at {
             return None;
         }
+        let mut unique = boundaries.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let boundary_epochs = unique
+            .into_iter()
+            .map(|boundary| {
+                let current = epoch(&self.boundary_epochs, &boundary);
+                (boundary, current)
+            })
+            .collect();
         Some(ReadToken {
             session_epoch: self.session_epoch,
-            viewer: viewer.to_owned(),
-            viewer_epoch: epoch(&self.viewer_epochs, viewer),
-            boundary: boundary.to_owned(),
-            boundary_epoch: epoch(&self.boundary_epochs, boundary),
+            viewer: viewer.map(|did| (did.to_owned(), epoch(&self.viewer_epochs, did))),
+            boundary_epochs,
             projection_epoch: self.projection_epoch,
             expires_at,
         })
@@ -76,8 +92,14 @@ impl ReadAdmission {
         self.session_open
             && now < token.expires_at
             && token.session_epoch == self.session_epoch
-            && token.viewer_epoch == epoch(&self.viewer_epochs, &token.viewer)
-            && token.boundary_epoch == epoch(&self.boundary_epochs, &token.boundary)
+            && token
+                .viewer
+                .as_ref()
+                .is_none_or(|(viewer, captured)| *captured == epoch(&self.viewer_epochs, viewer))
+            && token
+                .boundary_epochs
+                .iter()
+                .all(|(boundary, captured)| *captured == epoch(&self.boundary_epochs, boundary))
             && token.projection_epoch == self.projection_epoch
     }
 }
@@ -142,5 +164,46 @@ mod tests {
         let token = admission.begin("did:plc:spike", "bebop", 20, 11).unwrap();
         admission.replace_projection();
         assert!(!admission.assert_current(&token, 12));
+    }
+
+    #[test]
+    fn invalidating_any_boundary_in_a_multi_boundary_token_aborts_release() {
+        let mut admission = ReadAdmission::default();
+        admission.establish_session();
+        let boundaries = vec![
+            "red-tail".to_owned(),
+            "bebop".to_owned(),
+            "bebop".to_owned(),
+            "swordfish".to_owned(),
+        ];
+        let token = admission
+            .begin_boundaries(Some("did:plc:faye"), &boundaries, 100, 1)
+            .unwrap();
+        assert!(admission.assert_current(&token, 2));
+
+        admission.invalidate_boundary("unrelated");
+        assert!(admission.assert_current(&token, 2));
+
+        admission.invalidate_boundary("swordfish");
+        assert!(!admission.assert_current(&token, 2));
+    }
+
+    #[test]
+    fn anonymous_and_empty_boundary_tokens_still_gate_on_session_expiry_and_projection() {
+        let mut admission = ReadAdmission::default();
+        assert!(admission.begin_boundaries(None, &[], 100, 1).is_none());
+
+        admission.establish_session();
+        let token = admission.begin_boundaries(None, &[], 20, 1).unwrap();
+        assert!(admission.assert_current(&token, 5));
+        assert!(!admission.assert_current(&token, 20));
+
+        let token = admission.begin_boundaries(None, &[], 50, 5).unwrap();
+        admission.replace_projection();
+        assert!(!admission.assert_current(&token, 6));
+
+        let token = admission.begin_boundaries(None, &[], 50, 6).unwrap();
+        admission.close_session();
+        assert!(!admission.assert_current(&token, 7));
     }
 }
