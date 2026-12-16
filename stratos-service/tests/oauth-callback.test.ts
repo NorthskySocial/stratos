@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
+import { OAuthCallbackError } from '@atproto/oauth-client-node'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import type { Keypair } from '@atproto/crypto'
 import { handleCallback } from '../src/oauth/handlers/callback.js'
@@ -637,7 +638,10 @@ describe('handleCallback', () => {
 
       await callHandler(handleCallback(config), makeReq(), res)
 
-      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.redirect).toHaveBeenCalledWith(
+        'https://clubhouse.example/?stratos_enrolled=false&error=InvalidState',
+      )
+      expect(res.status).not.toHaveBeenCalled()
       expect(mockEnrollmentStore.enroll).not.toHaveBeenCalled()
     })
 
@@ -1737,5 +1741,261 @@ describe('handleCallback', () => {
 
     expect(mockEnrollmentStore.enroll).not.toHaveBeenCalled()
     expect(mockProfileRecordWriter.putEnrollmentRecord).not.toHaveBeenCalled()
+  })
+
+  describe('failure redirects', () => {
+    it.each(['NotInAllowlist', 'ServiceClosed'])(
+      'revokes session and redirects with EnrollmentDenied for %s when state has a verified redirect',
+      async (reason) => {
+        const did = 'did:plc:vicious'
+        mockOauthClient.callback.mockResolvedValue({
+          session: sessionFor(did),
+          state:
+            'https://bebop.example.test/callback?room=nebula&stratos_enrollment=pending',
+        })
+        mockEnrollmentValidator.validate.mockResolvedValue({
+          allowed: false,
+          reason,
+        })
+        const res = makeRes()
+
+        await callHandler(handleCallback(config), makeReq(), res)
+
+        expect(mockOauthClient.revoke).toHaveBeenCalledWith(did)
+        expect(res.status).not.toHaveBeenCalled()
+        expect(res.json).not.toHaveBeenCalled()
+        expect(res.redirect).toHaveBeenCalledOnce()
+
+        const redirected = new URL(res.redirect!.mock.calls[0][0])
+        expect(redirected.origin + redirected.pathname).toBe(
+          'https://bebop.example.test/callback',
+        )
+        expect(redirected.searchParams.get('room')).toBe('nebula')
+        expect(redirected.searchParams.get('stratos_enrolled')).toBe('false')
+        expect(redirected.searchParams.get('error')).toBe('EnrollmentDenied')
+        expect(redirected.searchParams.has('stratos_enrollment')).toBe(false)
+        expect(redirected.href).not.toContain(did)
+        expect(redirected.href).not.toContain('foo')
+      },
+    )
+
+    it.each([
+      [new Error('DID document missing'), 'DID document missing'],
+      ['revoke timed out', 'revoke timed out'],
+    ])(
+      'logs a warning and still redirects with EnrollmentDenied when revoke rejects (%s)',
+      async (rejection, expectedErrMsg) => {
+        const did = 'did:plc:gren'
+        mockOauthClient.callback.mockResolvedValue({
+          session: sessionFor(did),
+          state: 'https://bebop.example.test/callback',
+        })
+        mockEnrollmentValidator.validate.mockResolvedValue({
+          allowed: false,
+          reason: 'DidNotResolved',
+        })
+        mockOauthClient.revoke.mockRejectedValue(rejection)
+        const res = makeRes()
+
+        await callHandler(handleCallback(config), makeReq(), res)
+
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          { did, err: expectedErrMsg },
+          'failed to revoke session for denied enrollment',
+        )
+        expect(res.status).not.toHaveBeenCalled()
+        expect(res.redirect).toHaveBeenCalledWith(
+          'https://bebop.example.test/callback?stratos_enrolled=false&error=EnrollmentDenied',
+        )
+      },
+    )
+
+    it.each([
+      ['access_denied', 'AccessDenied'],
+      ['invalid_scope', 'InvalidScope'],
+      ['server_error', 'CallbackError'],
+    ])(
+      'redirects OAuthCallbackError (%s -> %s) when err.state carries a verified redirect',
+      async (oauthError, expectedCode) => {
+        const err = new OAuthCallbackError(
+          new URLSearchParams({ error: oauthError }),
+          'PDS rejected authorization',
+          'https://bebop.example.test/callback',
+        )
+        mockOauthClient.callback.mockRejectedValue(err)
+        const res = makeRes()
+
+        await callHandler(handleCallback(config), makeReq(), res)
+
+        expect(res.status).not.toHaveBeenCalled()
+        expect(res.json).not.toHaveBeenCalled()
+        expect(res.redirect).toHaveBeenCalledWith(
+          `https://bebop.example.test/callback?stratos_enrolled=false&error=${expectedCode}`,
+        )
+      },
+    )
+
+    it('extracts verified redirect from room-state JSON on OAuthCallbackError', async () => {
+      const state = encodeRoomOAuthState({
+        roomId: 'nebula',
+        boundary: 'did:web:localhost%3A3100/nebula',
+        redirectTo: 'https://bebop.example.test/callback',
+      })
+      const err = new OAuthCallbackError(
+        new URLSearchParams({ error: 'access_denied' }),
+        'User denied access',
+        state,
+      )
+      mockOauthClient.callback.mockRejectedValue(err)
+      const res = makeRes()
+
+      await callHandler(handleCallback(config), makeReq(), res)
+
+      expect(res.status).not.toHaveBeenCalled()
+      expect(res.redirect).toHaveBeenCalledWith(
+        'https://bebop.example.test/callback?stratos_enrolled=false&error=AccessDenied',
+      )
+    })
+
+    it('falls back to 500 CallbackError JSON when OAuthCallbackError has no state', async () => {
+      const err = new OAuthCallbackError(
+        new URLSearchParams({ error: 'access_denied' }),
+        'Expired state',
+        undefined,
+      )
+      mockOauthClient.callback.mockRejectedValue(err)
+      const res = makeRes()
+
+      await callHandler(
+        handleCallback(config),
+        makeReq(
+          'http://localhost:3100/oauth/callback?code=foo&state=bar&redirect_uri=https://evil.example/',
+        ),
+        res,
+      )
+
+      expect(res.redirect).not.toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(500)
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'CallbackError',
+        message: 'Failed to complete authorization',
+      })
+      expect(mockLogger.warn).not.toHaveBeenCalled()
+    })
+
+    it('ignores state on non-OAuthCallbackError rejections and never reads req.query.redirect_uri', async () => {
+      const forgedErr = Object.assign(new Error('Internal error'), {
+        state: 'https://evil.example/stolen',
+      })
+      mockOauthClient.callback.mockRejectedValue(forgedErr)
+      const res = makeRes()
+
+      await callHandler(
+        handleCallback(config),
+        makeReq(
+          'http://localhost:3100/oauth/callback?code=foo&state=bar&redirect_uri=https://evil.example/query',
+        ),
+        res,
+      )
+
+      expect(res.redirect).not.toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(500)
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'CallbackError',
+        message: 'Failed to complete authorization',
+      })
+      expect(mockLogger.warn).not.toHaveBeenCalled()
+    })
+
+    it('redirects with CallbackError when a downstream write fails after callback succeeds', async () => {
+      const did = 'did:plc:ed'
+      mockOauthClient.callback.mockResolvedValue({
+        session: sessionFor(did),
+        state: 'https://bebop.example.test/callback',
+      })
+      mockEnrollmentStore.isEnrolled.mockResolvedValue(false)
+      mockProfileRecordWriter.putEnrollmentRecord.mockRejectedValue(
+        new Error('sensitive PDS token details'),
+      )
+      const res = makeRes()
+
+      await callHandler(handleCallback(config), makeReq(), res)
+
+      expect(res.status).not.toHaveBeenCalled()
+      expect(res.redirect).toHaveBeenCalledWith(
+        'https://bebop.example.test/callback?stratos_enrolled=false&error=CallbackError',
+      )
+      const redirected = res.redirect!.mock.calls[0][0]
+      expect(redirected).not.toContain('sensitive')
+      expect(redirected).not.toContain(did)
+    })
+
+    it.each([
+      [
+        'javascript:alert(1)',
+        'disallowed scheme',
+        { origin: 'null' },
+        'disallowed scheme',
+      ],
+      [
+        'http://bebop.example.test/callback',
+        'http on https service',
+        { origin: 'http://bebop.example.test' },
+        'disallowed scheme',
+      ],
+      ['not-a-valid-url', 'unparsable URL', {}, 'not a valid URL'],
+    ])(
+      'falls back to JSON error when failure state holds %s (%s)',
+      async (badRedirect, _desc, expectedContext, expectedMessagePart) => {
+        config.baseUrl = 'https://stratos.example'
+        mockOauthClient.callback.mockResolvedValue({
+          session: sessionFor('did:plc:spike'),
+          state: badRedirect,
+        })
+        mockEnrollmentValidator.validate.mockResolvedValue({
+          allowed: false,
+          reason: 'NotInAllowlist',
+        })
+        const res = makeRes()
+
+        await callHandler(handleCallback(config), makeReq(), res)
+
+        expect(res.redirect).not.toHaveBeenCalled()
+        expect(res.status).toHaveBeenCalledWith(403)
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({ error: 'EnrollmentDenied' }),
+        )
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          expectedContext,
+          expect.stringContaining(expectedMessagePart),
+        )
+      },
+    )
+
+    it('falls back cleanly without a logger when revoke rejects and redirect is invalid', async () => {
+      config.logger = undefined
+      mockOauthClient.callback.mockResolvedValue({
+        session: sessionFor('did:plc:spike'),
+        state: 'http://bebop.example.test/callback',
+      })
+      config.baseUrl = 'https://stratos.example'
+      mockEnrollmentValidator.validate.mockResolvedValue({
+        allowed: false,
+        reason: 'NotInAllowlist',
+      })
+      mockOauthClient.revoke.mockRejectedValue(new Error('revoke failed'))
+
+      const res1 = makeRes()
+      await callHandler(handleCallback(config), makeReq(), res1)
+      expect(res1.status).toHaveBeenCalledWith(403)
+
+      mockOauthClient.callback.mockResolvedValue({
+        session: sessionFor('did:plc:spike'),
+        state: 'not-a-valid-url',
+      })
+      const res2 = makeRes()
+      await callHandler(handleCallback(config), makeReq(), res2)
+      expect(res2.status).toHaveBeenCalledWith(403)
+    })
   })
 })
