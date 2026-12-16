@@ -32,6 +32,7 @@ mod feed;
 mod identity;
 mod posts;
 mod response;
+mod thread;
 
 use authorization::ensure_viewer_authorization;
 #[cfg(test)]
@@ -43,6 +44,7 @@ use identity::{
 };
 use posts::get_posts;
 use response::{current_timestamp, private_bytes, private_json, xrpc_error};
+use thread::get_post_thread;
 
 pub(super) struct ServerState {
     pub(super) config: FeedgenConfig,
@@ -178,6 +180,10 @@ fn router_with_feed_with_request_limit(
         .route("/xrpc/zone.stratos.feedgen.getFeed", get(get_feed))
         .route("/xrpc/zone.stratos.feedgen.getBlob", get(get_blob))
         .route("/xrpc/zone.stratos.feedgen.getPosts", get(get_posts))
+        .route(
+            "/xrpc/zone.stratos.feedgen.getPostThread",
+            get(get_post_thread),
+        )
         .with_state(state)
         .layer(middleware::from_fn_with_state(
             telemetry,
@@ -204,6 +210,7 @@ async fn record_http_request(
         "/xrpc/zone.stratos.feedgen.getFeed" => "/xrpc/zone.stratos.feedgen.getFeed",
         "/xrpc/zone.stratos.feedgen.getBlob" => "/xrpc/zone.stratos.feedgen.getBlob",
         "/xrpc/zone.stratos.feedgen.getPosts" => "/xrpc/zone.stratos.feedgen.getPosts",
+        "/xrpc/zone.stratos.feedgen.getPostThread" => "/xrpc/zone.stratos.feedgen.getPostThread",
         _ => "/unmatched",
     };
     let timer = telemetry.begin_http_request();

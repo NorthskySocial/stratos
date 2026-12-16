@@ -27,6 +27,35 @@ pub(crate) use interactions::MAX_SUBJECT_URI_BYTES;
 pub use interactions::{InteractionChanges, InteractionKind, ProjectionInteraction};
 pub use labels::{LabelPageEffects, LabelScopeAlignment};
 pub use read::MAX_GET_POSTS_URIS;
+
+pub const DEFAULT_THREAD_DEPTH: u16 = 6;
+pub const MAX_THREAD_DEPTH: u16 = 10;
+pub const DEFAULT_PARENT_HEIGHT: u16 = 80;
+pub const MAX_PARENT_HEIGHT: u16 = 80;
+pub const MAX_THREAD_REPLIES_PER_NODE: usize = 50;
+pub const MAX_THREAD_TOTAL_POSTS: usize = 250;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ThreadPost {
+    pub post: FeedPost,
+    pub reply_parent_uri: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ThreadAncestor {
+    Post(FeedPost),
+    NotFound(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ThreadData {
+    pub focal: FeedPost,
+    /// Ordered nearest parent first, oldest ancestor (or trailing NotFound) last.
+    pub ancestors: Vec<ThreadAncestor>,
+    /// Map from parent_uri -> ordered direct visible replies.
+    pub children_by_parent: std::collections::BTreeMap<String, Vec<FeedPost>>,
+    pub summaries: std::collections::BTreeMap<String, InteractionSummary>,
+}
 #[cfg(test)]
 pub(crate) use space_verification::observe_replacement_before_commit;
 pub use space_verification::{VerifiedSpaceBase, VerifiedSpaceRecord, VerifiedSpaceTarget};

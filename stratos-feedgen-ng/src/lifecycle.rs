@@ -194,6 +194,38 @@ impl ControlLifecycle {
         )
     }
 
+    pub fn serve_viewer_thread(
+        &self,
+        did: &str,
+        feeds: &FeedRegistry,
+        query: crate::feed_service::ThreadQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let _transition = self.transition.lock().expect("lifecycle lock poisoned");
+        if !self
+            .readiness
+            .lock()
+            .expect("readiness lock poisoned")
+            .is_ready()
+        {
+            return Err(FeedServiceError::FeedNotReady);
+        }
+        let authorization = self
+            .authorizations
+            .lock()
+            .expect("authorization lock poisoned")
+            .current(did, query.now)
+            .ok_or(FeedServiceError::AuthorizationUnavailable)?;
+        let projection = self.projection.lock().expect("projection lock poisoned");
+        FeedService::new(feeds, &projection).serve_thread_serialized(
+            FeedViewerAuthorization {
+                did: &authorization.did,
+                boundaries: &authorization.boundaries,
+                expires_at: authorization.expires_at,
+            },
+            query,
+        )
+    }
+
     pub fn prepare_viewer_blob(
         &self,
         did: &str,

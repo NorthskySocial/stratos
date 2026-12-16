@@ -1242,7 +1242,8 @@
       "ownership": "production-owned",
       "paths": [
         "stratos-feedgen-ng/src/store/read.rs",
-        "stratos-feedgen-ng/src/server/posts.rs"
+        "stratos-feedgen-ng/src/server/posts.rs",
+        "stratos-feedgen-ng/src/server/thread.rs"
       ],
       "workstream": "canonical-uri",
       "status": "done",
@@ -1277,6 +1278,7 @@
         "lexicons/zone/stratos/feedgen/getFeed.json",
         "lexicons/zone/stratos/feedgen/getBlob.json",
         "lexicons/zone/stratos/feedgen/getPosts.json",
+        "lexicons/zone/stratos/feedgen/getPostThread.json",
         "stratos-core/src/lexicons/vendored/com/atproto/repo/strongRef.json",
         "stratos-core/src/lexicons/vendored/app/bsky/embed/record.json",
         "stratos-core/src/lexicons/vendored/app/bsky/feed/like.json",
