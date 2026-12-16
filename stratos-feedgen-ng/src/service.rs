@@ -9,8 +9,8 @@ use crate::{
     store::{
         ActorEnrollment, ActorPage, ActorSyncState, EncryptedStore, EnrollmentReconciliation,
         FeedPage, FeedPost, InteractionSummary, LabelPageEffects, LabelScopeAlignment,
-        PdsSpaceMember, ProjectionCompaction, StoreError, StoreInterrupt, ThreadData,
-        VerifiedSpaceBase, VerifiedSpaceRecord, VerifiedSpaceTarget,
+        NotificationKinds, NotificationPage, PdsSpaceMember, ProjectionCompaction, StoreError,
+        StoreInterrupt, ThreadData, VerifiedSpaceBase, VerifiedSpaceRecord, VerifiedSpaceTarget,
     },
 };
 use std::collections::BTreeSet;
@@ -49,6 +49,18 @@ pub struct ThreadReadRequest<'a> {
     pub parent_height: u16,
     pub authority_expires_at: u64,
     pub now: u64,
+    pub as_of: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct NotificationsReadRequest<'a> {
+    pub viewer: &'a str,
+    pub boundaries: &'a [String],
+    pub kinds: NotificationKinds,
+    pub authority_expires_at: u64,
+    pub now: u64,
+    pub cursor: Option<&'a FeedCursor>,
+    pub limit: u16,
     pub as_of: &'a str,
 }
 
@@ -511,6 +523,29 @@ impl ProjectionReader {
             request.as_of,
         )?;
         Ok(Some((token, data)))
+    }
+
+    pub fn prepare_notifications(
+        &self,
+        request: NotificationsReadRequest<'_>,
+    ) -> Result<Option<(ReadToken, NotificationPage)>, StoreError> {
+        let Some(token) = self.admission.begin_boundaries(
+            Some(request.viewer),
+            request.boundaries,
+            request.authority_expires_at,
+            request.now,
+        ) else {
+            return Ok(None);
+        };
+        let page = self.store.list_notifications(
+            request.viewer,
+            request.boundaries,
+            request.kinds,
+            request.cursor,
+            request.limit,
+            request.as_of,
+        )?;
+        Ok(Some((token, page)))
     }
     pub fn prepare_blob(
         &self,

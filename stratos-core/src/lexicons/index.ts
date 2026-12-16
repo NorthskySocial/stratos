@@ -46,6 +46,7 @@ import zoneStratosFeedgenGetFeed from '../../../lexicons/zone/stratos/feedgen/ge
 import zoneStratosFeedgenGetModerationPostThread from '../../../lexicons/zone/stratos/feedgen/getModerationPostThread.json' with { type: 'json' }
 import zoneStratosFeedgenGetPosts from '../../../lexicons/zone/stratos/feedgen/getPosts.json' with { type: 'json' }
 import zoneStratosFeedgenGetPostThread from '../../../lexicons/zone/stratos/feedgen/getPostThread.json' with { type: 'json' }
+import zoneStratosFeedgenListNotifications from '../../../lexicons/zone/stratos/feedgen/listNotifications.json' with { type: 'json' }
 import zoneStratosIdentityGetKeyHistory from '../../../lexicons/zone/stratos/identity/getKeyHistory.json' with { type: 'json' }
 import zoneStratosIdentityResolveEnrollments from '../../../lexicons/zone/stratos/identity/resolveEnrollments.json' with { type: 'json' }
 import zoneStratosRepoHydrateRecord from '../../../lexicons/zone/stratos/repo/hydrateRecord.json' with { type: 'json' }
@@ -121,6 +122,7 @@ export const stratosLexicons: LexiconDoc[] = [
   zoneStratosFeedgenGetModerationPostThread as LexiconDoc,
   zoneStratosFeedgenGetPosts as LexiconDoc,
   zoneStratosFeedgenGetPostThread as LexiconDoc,
+  zoneStratosFeedgenListNotifications as LexiconDoc,
   zoneStratosIdentityResolveEnrollments as LexiconDoc,
   zoneStratosIdentityGetKeyHistory as LexiconDoc,
   zoneStratosRepoHydrateRecord as LexiconDoc,

@@ -31,6 +31,7 @@ mod blob;
 mod feed;
 mod identity;
 mod moderation;
+mod notifications;
 mod posts;
 mod response;
 mod thread;
@@ -44,6 +45,7 @@ use identity::{
     describe_feed, did_document, feed_describe_feed, feed_did_document, feed_health, health,
 };
 use moderation::get_moderation_post_thread;
+use notifications::list_notifications;
 use posts::get_posts;
 use response::{current_timestamp, private_bytes, private_json, xrpc_error};
 use thread::get_post_thread;
@@ -190,6 +192,10 @@ fn router_with_feed_with_request_limit(
             "/xrpc/zone.stratos.feedgen.getModerationPostThread",
             get(get_moderation_post_thread),
         )
+        .route(
+            "/xrpc/zone.stratos.feedgen.listNotifications",
+            get(list_notifications),
+        )
         .with_state(state)
         .layer(middleware::from_fn_with_state(
             telemetry,
@@ -219,6 +225,9 @@ async fn record_http_request(
         "/xrpc/zone.stratos.feedgen.getPostThread" => "/xrpc/zone.stratos.feedgen.getPostThread",
         "/xrpc/zone.stratos.feedgen.getModerationPostThread" => {
             "/xrpc/zone.stratos.feedgen.getModerationPostThread"
+        }
+        "/xrpc/zone.stratos.feedgen.listNotifications" => {
+            "/xrpc/zone.stratos.feedgen.listNotifications"
         }
         _ => "/unmatched",
     };

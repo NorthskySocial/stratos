@@ -99,4 +99,5 @@ export interface StratosScopes {
   getBlob: string
   getPosts: string
   getPostThread: string
+  listNotifications: string
 }
