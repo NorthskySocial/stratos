@@ -2901,4 +2901,418 @@ mod tests {
             "missing expected reply indexes in plan:\n{joined_replies}"
         );
     }
+
+    #[test]
+    fn mixed_custody_isolation_blocks_forged_cross_boundary_and_departed_member_and_retention_boundary()
+     {
+        let mut store = open_store();
+        let authority = "did:web:stratos.example.test";
+        let bebop = "did:web:stratos.example.test/bebop";
+        let reddragon = "did:web:stratos.example.test/reddragon";
+        let bebop_space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+        let reddragon_space =
+            "at:space/did:web:stratos.example.test/zone.stratos.space.feed/reddragon";
+
+        let spike_bebop_post = "at://did:plc:spikespiegel/zone.stratos.feed.post/swordfish";
+        let exact_expiry_post = "at://did:plc:spikespiegel/zone.stratos.feed.post/exact-expiry";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: authority.to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: spike_bebop_post.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike1".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"Swordfish"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: exact_expiry_post.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike2".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: READ_AT.to_owned(),
+                        record_json: br#"{"text":"Exact boundary"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        // Adversarial PDS-custody reply in reddragon claiming both a forged body `boundary`
+        // for bebop AND `reply.parent.uri` / `reply.root.uri` pointing at Spike's bebop-only post.
+        let vicious_target =
+            space_target(&mut store, reddragon, reddragon_space, "did:plc:vicious");
+        let mut vicious_state = crate::space_set_hash::SetHashState::empty();
+        let vicious_reply_rec = space_record(
+            "forged-boundary-reply",
+            serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Syndicate intrusion",
+                "createdAt": MIDDLE,
+                "boundary": [bebop],
+                "reply": {
+                    "parent": { "uri": spike_bebop_post, "cid": "bafyspike1" },
+                    "root": { "uri": spike_bebop_post, "cid": "bafyspike1" }
+                }
+            }),
+            &mut vicious_state,
+        );
+        let vicious_commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:vicious",
+            reddragon_space,
+            "3jzfcijpj2z2a",
+            vicious_state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &vicious_target,
+                &vicious_commit,
+                &[vicious_reply_rec],
+                "2098-05-03T00:00:00.000Z",
+                MIDDLE,
+            )
+            .unwrap();
+        let vicious_reply_uri = format!(
+            "{reddragon_space}/did:plc:vicious/zone.stratos.feed.post/forged-boundary-reply"
+        );
+
+        // Authorized PDS-custody reply and like by Jet in bebop, plus an exact-expiry stratos reply.
+        let jet_target = space_target(&mut store, bebop, bebop_space, "did:plc:jetblack");
+        let mut jet_state = crate::space_set_hash::SetHashState::empty();
+        let jet_reply_rec = space_record(
+            "bebop-reply",
+            serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Ganymede",
+                "createdAt": MIDDLE,
+                "reply": {
+                    "parent": { "uri": spike_bebop_post, "cid": "bafyspike1" },
+                    "root": { "uri": spike_bebop_post, "cid": "bafyspike1" }
+                }
+            }),
+            &mut jet_state,
+        );
+        let jet_commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:jetblack",
+            bebop_space,
+            "3jzfcijpj2z2b",
+            jet_state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &jet_target,
+                &jet_commit,
+                &[jet_reply_rec],
+                "2098-05-03T00:00:00.000Z",
+                MIDDLE,
+            )
+            .unwrap();
+        let jet_reply_uri =
+            format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/bebop-reply");
+
+        // Reply with retained_at == READ_AT pointing at spike_bebop_post, and reply pointing at exact_expiry_post.
+        let faye_expired_reply =
+            "at://did:plc:fayevalentine/zone.stratos.feed.post/exact-exp-reply";
+        let faye_reply_to_expired =
+            "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-to-expired";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: authority.to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: faye_expired_reply.to_owned(),
+                        author_did: "did:plc:fayevalentine".to_owned(),
+                        cid: "bafyfaye1".to_owned(),
+                        sort_at: NEWEST.to_owned(),
+                        indexed_at: NEWEST.to_owned(),
+                        retained_at: READ_AT.to_owned(),
+                        record_json: post_record_with_reply(
+                            "Expired at read_at",
+                            spike_bebop_post,
+                            spike_bebop_post,
+                        ),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: faye_reply_to_expired.to_owned(),
+                        author_did: "did:plc:fayevalentine".to_owned(),
+                        cid: "bafyfaye2".to_owned(),
+                        sort_at: NEWEST.to_owned(),
+                        indexed_at: NEWEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply(
+                            "Reply to expired subject",
+                            exact_expiry_post,
+                            exact_expiry_post,
+                        ),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        // In bebop: only Jet's reply counts (not Vicious's reddragon post, not Faye's retained_at == READ_AT post).
+        assert_eq!(
+            store
+                .reply_counts(bebop, &[spike_bebop_post.to_owned()], READ_AT)
+                .unwrap()
+                .get(spike_bebop_post),
+            Some(&1)
+        );
+        assert_eq!(
+            store
+                .reply_counts_for_boundaries(
+                    &[bebop.to_owned()],
+                    &[spike_bebop_post.to_owned()],
+                    READ_AT
+                )
+                .unwrap()
+                .get(spike_bebop_post),
+            Some(&1)
+        );
+        // exact_expiry_post (retained_at == READ_AT) is excluded from get_posts_by_uris and load_thread.
+        assert!(
+            store
+                .get_posts_by_uris(
+                    &[exact_expiry_post.to_owned()],
+                    &[bebop.to_owned()],
+                    READ_AT
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .load_thread(exact_expiry_post, &[bebop.to_owned()], None, 6, 80, READ_AT)
+                .unwrap()
+                .is_none()
+        );
+
+        // Thread on spike_bebop_post in bebop sees only Jet's reply.
+        let bebop_thread = store
+            .load_thread(spike_bebop_post, &[bebop.to_owned()], None, 6, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        let child_uris: Vec<&str> = bebop_thread.children_by_parent[spike_bebop_post]
+            .iter()
+            .map(|p| p.uri.as_str())
+            .collect();
+        assert_eq!(child_uris, vec![jet_reply_uri.as_str()]);
+
+        // Thread on Vicious's reddragon post under reddragon treats Spike's bebop parent as NotFound
+        // and keeps boundaries strictly [reddragon] despite forged body claim.
+        let vicious_thread = store
+            .load_thread(
+                &vicious_reply_uri,
+                &[reddragon.to_owned()],
+                None,
+                6,
+                80,
+                READ_AT,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(vicious_thread.focal.boundaries, vec![reddragon.to_owned()]);
+        assert_eq!(
+            vicious_thread.ancestors,
+            vec![ThreadAncestor::NotFound(spike_bebop_post.to_owned())]
+        );
+
+        // Even when Spike queries notifications across BOTH bebop and reddragon,
+        // Vicious's reddragon reply to Spike's bebop-only post MUST NOT leak,
+        // and neither retained_at == READ_AT row appears.
+        let notifs = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned(), reddragon.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                20,
+                READ_AT,
+            )
+            .unwrap();
+        let notif_uris: Vec<&str> = notifs
+            .notifications
+            .iter()
+            .map(|n| n.uri.as_str())
+            .collect();
+        assert_eq!(notif_uris, vec![jet_reply_uri.as_str()]);
+
+        // Removing Jet from bebop PDS membership purges Jet's reply from counts, threads, and notifications.
+        store
+            .replace_pds_space_members(bebop, Vec::new(), NEWEST)
+            .unwrap();
+        assert!(
+            store
+                .reply_counts(bebop, &[spike_bebop_post.to_owned()], READ_AT)
+                .unwrap()
+                .is_empty()
+        );
+        let thread_after_removal = store
+            .load_thread(spike_bebop_post, &[bebop.to_owned()], None, 6, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert!(thread_after_removal.children_by_parent.is_empty());
+        let notifs_after_removal = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned(), reddragon.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                20,
+                READ_AT,
+            )
+            .unwrap();
+        assert!(notifs_after_removal.notifications.is_empty());
+    }
+
+    #[test]
+    fn load_thread_handles_three_node_and_lollipop_cycles_and_ancestor_plus_fanout_budget() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+
+        // 3-node cycle X -> Y -> Z -> X, plus lollipop W -> Y.
+        let uri_x = "at://did:plc:spikespiegel/zone.stratos.feed.post/cyc-x";
+        let uri_y = "at://did:plc:spikespiegel/zone.stratos.feed.post/cyc-y";
+        let uri_z = "at://did:plc:spikespiegel/zone.stratos.feed.post/cyc-z";
+        let uri_w = "at://did:plc:spikespiegel/zone.stratos.feed.post/lolli-w";
+
+        let make = |uri: &str, sort_at: &str, parent: Option<&str>| ProjectionPost {
+            uri: uri.to_owned(),
+            author_did: "did:plc:spikespiegel".to_owned(),
+            cid: "bafycyc".to_owned(),
+            sort_at: sort_at.to_owned(),
+            indexed_at: sort_at.to_owned(),
+            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+            record_json: match parent {
+                Some(p) => post_record_with_reply("cycle", p, uri_z),
+                None => br#"{"text":"root"}"#.to_vec(),
+            },
+            blob_refs_json: b"[]".to_vec(),
+            boundaries: vec![bebop.to_owned()],
+        };
+
+        let mut upserts = vec![
+            make(uri_x, "1998-04-03T00:00:01.000Z", Some(uri_y)),
+            make(uri_y, "1998-04-03T00:00:02.000Z", Some(uri_z)),
+            make(uri_z, "1998-04-03T00:00:03.000Z", Some(uri_x)),
+            make(uri_w, "1998-04-03T00:00:04.000Z", Some(uri_y)),
+        ];
+
+        // 80 ancestors above focal + wide fanout beneath focal -> caps at MAX_THREAD_TOTAL_POSTS (250).
+        for idx in 0..=80 {
+            let uri = format!("at://did:plc:spikespiegel/zone.stratos.feed.post/anc-{idx:02}");
+            let parent = (idx > 0).then(|| {
+                format!(
+                    "at://did:plc:spikespiegel/zone.stratos.feed.post/anc-{:02}",
+                    idx - 1
+                )
+            });
+            upserts.push(make(
+                &uri,
+                &format!("1998-04-03T01:{:02}:{:02}.000Z", idx / 60, idx % 60),
+                parent.as_deref(),
+            ));
+        }
+        let focal_anc = "at://did:plc:spikespiegel/zone.stratos.feed.post/anc-80";
+        for i in 0..50 {
+            let l1 = format!("at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-{i:02}");
+            upserts.push(make(
+                &l1,
+                &format!("1998-04-03T02:00:{i:02}.000Z"),
+                Some(focal_anc),
+            ));
+        }
+        for p_idx in 0..4 {
+            let parent_l1 =
+                format!("at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-{p_idx:02}");
+            for i in 0..50 {
+                let l2 = format!(
+                    "at://did:plc:spikespiegel/zone.stratos.feed.post/wide2-{p_idx}-{i:02}"
+                );
+                upserts.push(make(
+                    &l2,
+                    &format!("1998-04-03T02:0{p_idx}:{i:02}.000Z"),
+                    Some(&parent_l1),
+                ));
+            }
+        }
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts,
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let lollipop = store
+            .load_thread(uri_w, &[bebop.to_owned()], None, 10, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        let anc_uris: Vec<&str> = lollipop
+            .ancestors
+            .iter()
+            .map(|a| match a {
+                ThreadAncestor::Post(p) => p.uri.as_str(),
+                ThreadAncestor::NotFound(u) => u.as_str(),
+            })
+            .collect();
+        assert_eq!(anc_uris, vec![uri_y, uri_z, uri_x]);
+
+        let y_thread = store
+            .load_thread(uri_y, &[bebop.to_owned()], None, 10, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        // Ancestors of Y: [Z, X]; children of Y: W only (X is already visited as an ancestor!).
+        assert_eq!(y_thread.ancestors.len(), 2);
+        let y_children: Vec<&str> = y_thread.children_by_parent[uri_y]
+            .iter()
+            .map(|p| p.uri.as_str())
+            .collect();
+        assert_eq!(y_children, vec![uri_w]);
+
+        let budgeted = store
+            .load_thread(focal_anc, &[bebop.to_owned()], None, 10, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(budgeted.ancestors.len(), 80);
+        let descendants: usize = budgeted.children_by_parent.values().map(Vec::len).sum();
+        assert_eq!(1 + 80 + descendants, MAX_THREAD_TOTAL_POSTS);
+        assert_eq!(budgeted.summaries.len(), 85);
+        assert_eq!(budgeted.summaries[focal_anc].reply_count, 50);
+        assert_eq!(
+            budgeted.summaries["at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-00"]
+                .reply_count,
+            50
+        );
+        assert_eq!(
+            budgeted.summaries["at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-03"]
+                .reply_count,
+            50
+        );
+    }
 }
