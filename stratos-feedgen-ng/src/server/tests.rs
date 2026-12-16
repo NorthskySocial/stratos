@@ -345,6 +345,7 @@ fn authenticated_router_with_request_limit(
             "zone.stratos.feedgen.getBlob".to_owned(),
             "zone.stratos.feedgen.getPosts".to_owned(),
             "zone.stratos.feedgen.getPostThread".to_owned(),
+            "zone.stratos.feedgen.listNotifications".to_owned(),
         ],
         resolver,
     );
@@ -2166,6 +2167,7 @@ async fn get_moderation_post_thread_serves_mixed_custody_across_served_boundarie
             "zone.stratos.feedgen.getBlob".to_owned(),
             "zone.stratos.feedgen.getPosts".to_owned(),
             "zone.stratos.feedgen.getPostThread".to_owned(),
+            "zone.stratos.feedgen.listNotifications".to_owned(),
         ],
         resolver,
     );
@@ -2513,4 +2515,320 @@ async fn get_moderation_post_thread_fails_closed_with_uniform_401_and_validates_
             serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(body["error"], "InvalidRequest");
     }
+}
+
+#[tokio::test]
+async fn list_notifications_endpoint_serves_notifications_enforces_params_auth_and_readiness() {
+    let key = SigningKey::from_bytes(&[17; 32].into()).unwrap();
+    let readiness = Arc::new(Mutex::new(FeedReadinessGate::default()));
+    let mut store = EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap();
+    let faye_post = "at://did:plc:faye/zone.stratos.feed.post/redtail";
+    let spike_reply = "at://did:plc:spike/zone.stratos.feed.post/reply-1";
+    let jet_like = "at://did:plc:jet/app.bsky.feed.like/like-1";
+    let vicious_reply = "at://did:plc:vicious/zone.stratos.feed.post/syndicate";
+    store
+        .apply_actor_page(ActorPage {
+            authority_did: "did:web:stratos.example.test".to_owned(),
+            actor_did: "did:plc:faye".to_owned(),
+            sequence: 1,
+            upserts: vec![ProjectionPost {
+                uri: faye_post.to_owned(),
+                author_did: "did:plc:faye".to_owned(),
+                cid: "bafyfaye1".to_owned(),
+                sort_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                indexed_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                record_json: br#"{"text":"Red Tail"}"#.to_vec(),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec!["bebop".to_owned(), "reddragon".to_owned()],
+            }],
+            deletes: Vec::new(),
+            updated_at: "1998-04-03T00:00:01.000Z".to_owned(),
+            interactions: crate::store::InteractionChanges::default(),
+        })
+        .unwrap();
+    store
+        .apply_actor_page(ActorPage {
+            authority_did: "did:web:stratos.example.test".to_owned(),
+            actor_did: "did:plc:spike".to_owned(),
+            sequence: 1,
+            upserts: vec![ProjectionPost {
+                uri: spike_reply.to_owned(),
+                author_did: "did:plc:spike".to_owned(),
+                cid: "bafyspike1".to_owned(),
+                sort_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                indexed_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                record_json: serde_json::to_vec(&serde_json::json!({
+                    "$type": "zone.stratos.feed.post",
+                    "text": "Bang",
+                    "reply": {
+                        "parent": { "uri": faye_post, "cid": "bafyfaye1" },
+                        "root": { "uri": faye_post, "cid": "bafyfaye1" }
+                    }
+                }))
+                .unwrap(),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec!["bebop".to_owned()],
+            }],
+            deletes: Vec::new(),
+            updated_at: "1998-04-03T00:00:03.000Z".to_owned(),
+            interactions: crate::store::InteractionChanges::default(),
+        })
+        .unwrap();
+    store
+        .apply_actor_page(ActorPage {
+            authority_did: "did:web:stratos.example.test".to_owned(),
+            actor_did: "did:plc:jet".to_owned(),
+            sequence: 1,
+            upserts: Vec::new(),
+            deletes: Vec::new(),
+            updated_at: "1998-04-03T00:00:02.000Z".to_owned(),
+            interactions: crate::store::InteractionChanges {
+                upserts: vec![crate::store::ProjectionInteraction {
+                    uri: jet_like.to_owned(),
+                    actor_did: "did:plc:jet".to_owned(),
+                    kind: crate::store::InteractionKind::Like,
+                    subject_uri: faye_post.to_owned(),
+                    boundary: "bebop".to_owned(),
+                    indexed_at: "1998-04-03T00:00:02.000Z".to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                }],
+                deletes: Vec::new(),
+            },
+        })
+        .unwrap();
+    store
+        .apply_actor_page(ActorPage {
+            authority_did: "did:web:stratos.example.test".to_owned(),
+            actor_did: "did:plc:vicious".to_owned(),
+            sequence: 1,
+            upserts: vec![ProjectionPost {
+                uri: vicious_reply.to_owned(),
+                author_did: "did:plc:vicious".to_owned(),
+                cid: "bafyvicious1".to_owned(),
+                sort_at: "1998-04-03T00:00:04.000Z".to_owned(),
+                indexed_at: "1998-04-03T00:00:04.000Z".to_owned(),
+                retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                record_json: serde_json::to_vec(&serde_json::json!({
+                    "$type": "zone.stratos.feed.post",
+                    "text": "Out of boundary",
+                    "reply": {
+                        "parent": { "uri": faye_post, "cid": "bafyfaye1" },
+                        "root": { "uri": faye_post, "cid": "bafyfaye1" }
+                    }
+                }))
+                .unwrap(),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec!["reddragon".to_owned()],
+            }],
+            deletes: Vec::new(),
+            updated_at: "1998-04-03T00:00:04.000Z".to_owned(),
+            interactions: crate::store::InteractionChanges::default(),
+        })
+        .unwrap();
+
+    let lifecycle = Arc::new(ControlLifecycle::new(
+        ProjectionReader::new(store),
+        Arc::clone(&readiness),
+    ));
+    lifecycle
+        .apply_viewer_authorization(
+            crate::authorization::ViewerAuthorization {
+                did: "did:plc:faye".to_owned(),
+                boundaries: vec!["bebop".to_owned()],
+                expires_at: u64::MAX,
+            },
+            1,
+        )
+        .unwrap();
+    lifecycle.session_established();
+    lifecycle.mark_labels_current();
+    let generation = lifecycle.begin_reconciliation();
+    assert!(lifecycle.complete_reconciliation(
+        generation,
+        crate::readiness::ReconciliationOutcome {
+            errors: 0,
+            truncated: false,
+        },
+    ));
+    let resolver: Arc<dyn IdentityKeyResolver> = Arc::new(StaticResolver(did_key(&key)));
+    let verifier = FeedRequestVerifier::new(
+        "did:web:feedgen.example.test",
+        [
+            "zone.stratos.feedgen.getFeed".to_owned(),
+            "zone.stratos.feedgen.listNotifications".to_owned(),
+        ],
+        resolver,
+    );
+    let app = router_with_feed_with_request_limit(
+        ServerState {
+            config: config(),
+            feeds: feeds(),
+            readiness: Arc::clone(&readiness),
+            pds_space_sync: None,
+        },
+        Arc::clone(&lifecycle),
+        verifier,
+        super::MAX_CONCURRENT_FEED_REQUESTS,
+        None,
+        None,
+        Arc::new(FeedTelemetry::disabled()),
+    );
+    let exp = time::OffsetDateTime::now_utc().unix_timestamp() as u64 + 60;
+    let notif_jwt = format!(
+        "Bearer {}",
+        jwt_for(&key, exp, "zone.stratos.feedgen.listNotifications")
+    );
+    let feed_jwt = format!(
+        "Bearer {}",
+        jwt_for(&key, exp, "zone.stratos.feedgen.getFeed")
+    );
+
+    // Both bare path and `?` succeed with defaults and omit out-of-boundary items.
+    for path in [
+        "/xrpc/zone.stratos.feedgen.listNotifications",
+        "/xrpc/zone.stratos.feedgen.listNotifications?",
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("authorization", &notif_jwt)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "path={path}");
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["notifications"].as_array().unwrap().len(), 2);
+        assert_eq!(body["notifications"][0]["uri"], spike_reply);
+        assert_eq!(body["notifications"][0]["reason"], "reply");
+        assert_eq!(body["notifications"][1]["uri"], jet_like);
+        assert_eq!(body["notifications"][1]["reason"], "like");
+    }
+
+    // Pagination with limit=1 and cursor.
+    let page1_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.listNotifications?limit=1")
+                .header("authorization", &notif_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page1_res.status(), StatusCode::OK);
+    let page1_body: serde_json::Value =
+        serde_json::from_slice(&page1_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(page1_body["notifications"][0]["uri"], spike_reply);
+    let cursor = page1_body["cursor"].as_str().unwrap();
+
+    let page2_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/xrpc/zone.stratos.feedgen.listNotifications?limit=1&cursor={cursor}"
+                ))
+                .header("authorization", &notif_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page2_res.status(), StatusCode::OK);
+    let page2_body: serde_json::Value =
+        serde_json::from_slice(&page2_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(page2_body["notifications"][0]["uri"], jet_like);
+    let cursor2 = page2_body["cursor"].as_str().unwrap();
+
+    let page3_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/xrpc/zone.stratos.feedgen.listNotifications?limit=1&cursor={cursor2}"
+                ))
+                .header("authorization", &notif_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page3_res.status(), StatusCode::OK);
+    let page3_body: serde_json::Value =
+        serde_json::from_slice(&page3_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(page3_body["notifications"], serde_json::json!([]));
+    assert!(page3_body.get("cursor").is_none());
+
+    // Invalid parameters -> 400 InvalidRequest.
+    let huge_cursor = "a".repeat(super::MAX_CURSOR_BYTES + 1);
+    for query in [
+        "?limit=0".to_owned(),
+        "?limit=101".to_owned(),
+        "?limit=notanumber".to_owned(),
+        format!("?cursor={huge_cursor}"),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/xrpc/zone.stratos.feedgen.listNotifications{query}"
+                    ))
+                    .header("authorization", &notif_jwt)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "query={query}");
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["error"], "InvalidRequest");
+    }
+
+    // Wrong lxm -> 401 BadJwtLexiconMethod.
+    let wrong_lxm = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.listNotifications")
+                .header("authorization", &feed_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_lxm.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong_lxm.headers()["cache-control"], "private, no-store");
+    let wrong_body: serde_json::Value =
+        serde_json::from_slice(&wrong_lxm.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(wrong_body["error"], "BadJwtLexiconMethod");
+
+    // Unready lifecycle -> 503 FeedNotReady.
+    lifecycle.begin_reconciliation();
+    let unready = app
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.listNotifications")
+                .header("authorization", &notif_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(unready.headers()["cache-control"], "private, no-store");
+    let unready_body: serde_json::Value =
+        serde_json::from_slice(&unready.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(unready_body["error"], "FeedNotReady");
 }
