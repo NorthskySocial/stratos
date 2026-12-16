@@ -279,6 +279,173 @@ impl EncryptedStore {
             .map_err(StoreError::Open)
     }
 
+    pub fn load_thread(
+        &self,
+        focal_uri: &str,
+        allowed_boundaries: &[String],
+        viewer: Option<&str>,
+        depth: u16,
+        parent_height: u16,
+        as_of: &str,
+    ) -> Result<Option<ThreadData>, StoreError> {
+        if !is_utc_timestamp(as_of) || depth > MAX_THREAD_DEPTH || parent_height > MAX_PARENT_HEIGHT
+        {
+            return Err(StoreError::InvalidProjectionMutation);
+        }
+        if allowed_boundaries.is_empty() {
+            return Ok(None);
+        }
+        let boundaries_json = serde_json::to_string(allowed_boundaries)
+            .map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let mut load_node_stmt = self
+            .connection
+            .prepare(
+                "SELECT p.uri, p.author_did, p.cid, p.sort_at, p.indexed_at, p.record_json, p.blob_refs_json,
+                  COALESCE((SELECT json_group_array(boundary) FROM post_boundary WHERE uri = p.uri), '[]'),
+                  p.reply_parent_uri
+                 FROM post p
+                 WHERE p.uri = ?1
+                   AND p.retained_at > ?2
+                   AND EXISTS (
+                     SELECT 1 FROM post_boundary b
+                     WHERE b.uri = p.uri
+                       AND b.boundary IN (SELECT value FROM json_each(?3))
+                   )",
+            )
+            .map_err(StoreError::Open)?;
+        let mut load_node = |uri: &str| -> Result<Option<ThreadPost>, StoreError> {
+            load_node_stmt
+                .query_row(params![uri, as_of, &boundaries_json], |row| {
+                    Ok(ThreadPost {
+                        post: feed_post_from_row(row)?,
+                        reply_parent_uri: row.get(8)?,
+                    })
+                })
+                .optional()
+                .map_err(StoreError::Open)
+        };
+
+        let Some(focal) = load_node(focal_uri)? else {
+            return Ok(None);
+        };
+        let mut visited = std::collections::HashSet::from([focal.post.uri.clone()]);
+        let mut ancestors = Vec::new();
+        let mut visible_ancestors_count = 0usize;
+        let mut current_parent_uri = focal.reply_parent_uri;
+        for _ in 0..parent_height {
+            let Some(parent_uri) = current_parent_uri.take() else {
+                break;
+            };
+            if !visited.insert(parent_uri.clone()) {
+                break;
+            }
+            if let Some(parent) = load_node(&parent_uri)? {
+                visible_ancestors_count += 1;
+                current_parent_uri = parent.reply_parent_uri;
+                ancestors.push(ThreadAncestor::Post(parent.post));
+            } else {
+                ancestors.push(ThreadAncestor::NotFound(parent_uri));
+                break;
+            }
+        }
+
+        let mut children_by_parent: std::collections::BTreeMap<String, Vec<FeedPost>> =
+            std::collections::BTreeMap::new();
+        let mut total_loaded = 1 + visible_ancestors_count;
+        if depth > 0 && total_loaded < MAX_THREAD_TOTAL_POSTS {
+            let mut children_stmt = self
+                .connection
+                .prepare(
+                    "SELECT p.uri, p.author_did, p.cid, p.sort_at, p.indexed_at, p.record_json, p.blob_refs_json,
+                      COALESCE((SELECT json_group_array(boundary) FROM post_boundary WHERE uri = p.uri), '[]')
+                     FROM post p
+                     WHERE p.reply_parent_uri = ?1
+                       AND p.reply_parent_uri IS NOT NULL
+                       AND p.retained_at > ?2
+                       AND EXISTS (
+                         SELECT 1 FROM post_boundary b
+                         WHERE b.uri = p.uri
+                           AND b.boundary IN (SELECT value FROM json_each(?3))
+                       )
+                     ORDER BY p.sort_at ASC, p.uri ASC
+                     LIMIT ?4",
+                )
+                .map_err(StoreError::Open)?;
+            let mut frontier = vec![focal.post.uri.clone()];
+            for _ in 0..depth {
+                if frontier.is_empty() || total_loaded >= MAX_THREAD_TOTAL_POSTS {
+                    break;
+                }
+                let mut next_frontier = Vec::new();
+                for parent_uri in frontier {
+                    if total_loaded >= MAX_THREAD_TOTAL_POSTS {
+                        break;
+                    }
+                    let remaining = MAX_THREAD_TOTAL_POSTS - total_loaded;
+                    let limit = remaining.min(MAX_THREAD_REPLIES_PER_NODE) as i64;
+                    let rows = children_stmt
+                        .query_map(
+                            params![&parent_uri, as_of, &boundaries_json, limit],
+                            feed_post_from_row,
+                        )
+                        .map_err(StoreError::Open)?
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(StoreError::Open)?;
+                    let mut accepted = Vec::with_capacity(rows.len());
+                    for child in rows {
+                        if total_loaded >= MAX_THREAD_TOTAL_POSTS {
+                            break;
+                        }
+                        if visited.insert(child.uri.clone()) {
+                            total_loaded += 1;
+                            next_frontier.push(child.uri.clone());
+                            accepted.push(child);
+                        }
+                    }
+                    if !accepted.is_empty() {
+                        children_by_parent.insert(parent_uri, accepted);
+                    }
+                }
+                frontier = next_frontier;
+            }
+        }
+
+        let mut all_uris = Vec::with_capacity(total_loaded);
+        all_uris.push(focal.post.uri.clone());
+        for ancestor in &ancestors {
+            if let ThreadAncestor::Post(post) = ancestor {
+                all_uris.push(post.uri.clone());
+            }
+        }
+        for children in children_by_parent.values() {
+            for child in children {
+                all_uris.push(child.uri.clone());
+            }
+        }
+
+        let chunk_size = usize::from(crate::cursor::MAX_FEED_LIMIT);
+        let mut summaries = std::collections::BTreeMap::<String, InteractionSummary>::new();
+        for chunk in all_uris.chunks(chunk_size) {
+            for (uri, summary) in
+                self.interaction_summaries_for_boundaries(allowed_boundaries, viewer, chunk, as_of)?
+            {
+                summaries.insert(uri, summary);
+            }
+            for (uri, count) in
+                self.reply_counts_for_boundaries(allowed_boundaries, chunk, as_of)?
+            {
+                summaries.entry(uri).or_default().reply_count = count;
+            }
+        }
+
+        Ok(Some(ThreadData {
+            focal: focal.post,
+            ancestors,
+            children_by_parent,
+            summaries,
+        }))
+    }
+
     pub fn blob_post(&self, uri: &str, as_of: &str) -> Result<Option<BlobPost>, StoreError> {
         if !is_utc_timestamp(as_of) {
             return Err(StoreError::InvalidProjectionMutation);
@@ -1220,5 +1387,365 @@ mod tests {
             faye_summaries[parent_uri].viewer_like.as_deref(),
             Some("at://did:plc:fayevalentine/app.bsky.feed.like/one")
         );
+    }
+
+    #[test]
+    fn load_thread_traverses_mixed_custody_ancestors_and_replies_in_chronological_order() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let bebop_space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+
+        let root_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/root";
+        let space_reply_uri =
+            format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/reply-one");
+        let child_a_uri = "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-a";
+        let child_b_uri = "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-b";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: root_uri.to_owned(),
+                    author_did: "did:plc:spikespiegel".to_owned(),
+                    cid: "bafyroot".to_owned(),
+                    sort_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                    indexed_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: br#"{"text":"Root"}"#.to_vec(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let target = space_target(&mut store, bebop, bebop_space, "did:plc:jetblack");
+        let mut state = crate::space_set_hash::SetHashState::empty();
+        let space_rec = space_record(
+            "reply-one",
+            serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Space reply",
+                "createdAt": "1998-04-03T00:00:02.000Z",
+                "reply": {
+                    "parent": { "uri": root_uri, "cid": "bafyroot" },
+                    "root": { "uri": root_uri, "cid": "bafyroot" }
+                }
+            }),
+            &mut state,
+        );
+        let commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:jetblack",
+            bebop_space,
+            "3jzfcijpj2z2a",
+            state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &target,
+                &commit,
+                &[space_rec],
+                "2098-05-03T00:00:00.000Z",
+                "1998-04-03T00:00:02.000Z",
+            )
+            .unwrap();
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: child_b_uri.to_owned(),
+                        author_did: "did:plc:fayevalentine".to_owned(),
+                        cid: "bafyfayeb".to_owned(),
+                        sort_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                        indexed_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply("Child B", &space_reply_uri, root_uri),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: child_a_uri.to_owned(),
+                        author_did: "did:plc:fayevalentine".to_owned(),
+                        cid: "bafyfayea".to_owned(),
+                        sort_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                        indexed_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply("Child A", &space_reply_uri, root_uri),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![ProjectionInteraction {
+                        uri: "at://did:plc:fayevalentine/app.bsky.feed.like/space".to_owned(),
+                        actor_did: "did:plc:fayevalentine".to_owned(),
+                        kind: InteractionKind::Like,
+                        subject_uri: space_reply_uri.clone(),
+                        boundary: bebop.to_owned(),
+                        indexed_at: MIDDLE.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    }],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        let thread = store
+            .load_thread(
+                &space_reply_uri,
+                &[bebop.to_owned()],
+                Some("did:plc:fayevalentine"),
+                DEFAULT_THREAD_DEPTH,
+                DEFAULT_PARENT_HEIGHT,
+                READ_AT,
+            )
+            .unwrap()
+            .expect("focal thread post should exist");
+
+        assert_eq!(thread.focal.uri, space_reply_uri);
+        assert_eq!(thread.ancestors.len(), 1);
+        assert!(matches!(&thread.ancestors[0], ThreadAncestor::Post(p) if p.uri == root_uri));
+        let children = &thread.children_by_parent[&space_reply_uri];
+        assert_eq!(
+            children.iter().map(|c| c.uri.as_str()).collect::<Vec<_>>(),
+            vec![child_a_uri, child_b_uri]
+        );
+        assert_eq!(thread.summaries[&space_reply_uri].reply_count, 2);
+        assert_eq!(thread.summaries[&space_reply_uri].like_count, 1);
+
+        let no_replies = store
+            .load_thread(&space_reply_uri, &[bebop.to_owned()], None, 0, 0, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert!(no_replies.ancestors.is_empty());
+        assert!(no_replies.children_by_parent.is_empty());
+        assert_eq!(no_replies.summaries[&space_reply_uri].viewer_like, None);
+
+        assert!(matches!(
+            store.load_thread(
+                &space_reply_uri,
+                &[bebop.to_owned()],
+                None,
+                MAX_THREAD_DEPTH + 1,
+                0,
+                READ_AT,
+            ),
+            Err(StoreError::InvalidProjectionMutation)
+        ));
+        assert!(matches!(
+            store.load_thread(
+                &space_reply_uri,
+                &[bebop.to_owned()],
+                None,
+                0,
+                MAX_PARENT_HEIGHT + 1,
+                READ_AT,
+            ),
+            Err(StoreError::InvalidProjectionMutation)
+        ));
+    }
+
+    #[test]
+    fn load_thread_guards_against_cycles_unauthorized_nodes_and_caps_fanout() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let red_tail = "did:web:stratos.example.test/red-tail";
+        let bebop_space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+
+        // Forged 2-cycle in PDS space: A -> B -> A, plus self-reply C -> C.
+        let target = space_target(&mut store, bebop, bebop_space, "did:plc:jetblack");
+        let uri_a = format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/cycle-a");
+        let uri_b = format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/cycle-b");
+        let uri_c = format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/self-c");
+        let mut state = crate::space_set_hash::SetHashState::empty();
+        let records = vec![
+            space_record(
+                "cycle-a",
+                serde_json::json!({
+                    "$type": "zone.stratos.feed.post",
+                    "text": "Cycle A",
+                    "createdAt": "1998-04-03T00:00:01.000Z",
+                    "reply": {
+                        "parent": { "uri": uri_b, "cid": "bafyb" },
+                        "root": { "uri": uri_a, "cid": "bafya" }
+                    }
+                }),
+                &mut state,
+            ),
+            space_record(
+                "cycle-b",
+                serde_json::json!({
+                    "$type": "zone.stratos.feed.post",
+                    "text": "Cycle B",
+                    "createdAt": "1998-04-03T00:00:02.000Z",
+                    "reply": {
+                        "parent": { "uri": uri_a, "cid": "bafya" },
+                        "root": { "uri": uri_a, "cid": "bafya" }
+                    }
+                }),
+                &mut state,
+            ),
+            space_record(
+                "self-c",
+                serde_json::json!({
+                    "$type": "zone.stratos.feed.post",
+                    "text": "Self",
+                    "createdAt": "1998-04-03T00:00:03.000Z",
+                    "reply": {
+                        "parent": { "uri": uri_c, "cid": "bafyc" },
+                        "root": { "uri": uri_c, "cid": "bafyc" }
+                    }
+                }),
+                &mut state,
+            ),
+        ];
+        let commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:jetblack",
+            bebop_space,
+            "3jzfcijpj2z2a",
+            state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &target,
+                &commit,
+                &records,
+                "2098-05-03T00:00:00.000Z",
+                NEWEST,
+            )
+            .unwrap();
+
+        let cycle_thread = store
+            .load_thread(&uri_a, &[bebop.to_owned()], None, 6, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cycle_thread.ancestors.len(), 1);
+        assert!(matches!(&cycle_thread.ancestors[0], ThreadAncestor::Post(p) if p.uri == uri_b));
+        assert!(!cycle_thread.children_by_parent.contains_key(&uri_a));
+
+        let self_thread = store
+            .load_thread(&uri_c, &[bebop.to_owned()], None, 6, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert!(self_thread.ancestors.is_empty());
+        assert!(self_thread.children_by_parent.is_empty());
+
+        // Fan-out cap (> 50 replies per node) and > 100 chunked summaries + total cap 250.
+        let root = "at://did:plc:spikespiegel/zone.stratos.feed.post/fanout-root";
+        let hidden_child = "at://did:plc:spikespiegel/zone.stratos.feed.post/hidden-child";
+        let mut upserts = vec![
+            ProjectionPost {
+                uri: root.to_owned(),
+                author_did: "did:plc:spikespiegel".to_owned(),
+                cid: "bafyroot".to_owned(),
+                sort_at: "1998-04-03T00:00:00.000Z".to_owned(),
+                indexed_at: "1998-04-03T00:00:00.000Z".to_owned(),
+                retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                record_json: br#"{"text":"Root"}"#.to_vec(),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec![bebop.to_owned()],
+            },
+            ProjectionPost {
+                uri: hidden_child.to_owned(),
+                author_did: "did:plc:spikespiegel".to_owned(),
+                cid: "bafyhidden".to_owned(),
+                sort_at: "1998-04-03T00:00:00.500Z".to_owned(),
+                indexed_at: "1998-04-03T00:00:00.500Z".to_owned(),
+                retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                record_json: post_record_with_reply("Hidden", root, root),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec![red_tail.to_owned()],
+            },
+        ];
+        // 55 direct replies to root -> capped at 50; plus 60 replies to reply-00 and 150 replies
+        // to reply-01 -> tests chunked >100 summaries AND MAX_THREAD_TOTAL_POSTS (250) cap.
+        for i in 0..55 {
+            let reply_uri = format!("at://did:plc:spikespiegel/zone.stratos.feed.post/r1-{i:03}");
+            upserts.push(ProjectionPost {
+                uri: reply_uri,
+                author_did: "did:plc:spikespiegel".to_owned(),
+                cid: format!("bafyr1{i}"),
+                sort_at: format!("1998-04-03T00:01:{i:02}.000Z"),
+                indexed_at: "1998-04-03T00:01:00.000Z".to_owned(),
+                retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                record_json: post_record_with_reply("L1", root, root),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec![bebop.to_owned()],
+            });
+        }
+        let parent_0 = "at://did:plc:spikespiegel/zone.stratos.feed.post/r1-000";
+        for i in 0..50 {
+            let reply_uri = format!("at://did:plc:spikespiegel/zone.stratos.feed.post/r2a-{i:03}");
+            upserts.push(ProjectionPost {
+                uri: reply_uri,
+                author_did: "did:plc:spikespiegel".to_owned(),
+                cid: format!("bafyr2a{i}"),
+                sort_at: format!("1998-04-03T00:02:{i:02}.000Z"),
+                indexed_at: "1998-04-03T00:02:00.000Z".to_owned(),
+                retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                record_json: post_record_with_reply("L2a", parent_0, root),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec![bebop.to_owned()],
+            });
+        }
+        for p_idx in 1..=4 {
+            let parent_n =
+                format!("at://did:plc:spikespiegel/zone.stratos.feed.post/r1-{p_idx:03}");
+            for i in 0..50 {
+                let reply_uri =
+                    format!("at://did:plc:spikespiegel/zone.stratos.feed.post/r2-{p_idx}-{i:03}");
+                upserts.push(ProjectionPost {
+                    uri: reply_uri,
+                    author_did: "did:plc:spikespiegel".to_owned(),
+                    cid: format!("bafyr2{p_idx}{i}"),
+                    sort_at: format!("1998-04-03T00:03:{i:02}.000Z"),
+                    indexed_at: "1998-04-03T00:03:00.000Z".to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("L2n", &parent_n, root),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned()],
+                });
+            }
+        }
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts,
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let fanout = store
+            .load_thread(root, &[bebop.to_owned()], None, 3, 0, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fanout.children_by_parent[root].len(),
+            MAX_THREAD_REPLIES_PER_NODE
+        );
+        assert!(
+            !fanout.children_by_parent[root]
+                .iter()
+                .any(|c| c.uri == hidden_child)
+        );
+        let descendant_count: usize = fanout.children_by_parent.values().map(Vec::len).sum();
+        assert_eq!(1 + descendant_count, MAX_THREAD_TOTAL_POSTS);
+        // Chunked >100 summaries loaded reply_count for both root and parent_0.
+        assert_eq!(fanout.summaries[root].reply_count, 55);
+        assert_eq!(fanout.summaries[parent_0].reply_count, 50);
     }
 }
