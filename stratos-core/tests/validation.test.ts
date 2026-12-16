@@ -443,6 +443,27 @@ describe('stratos-validation', () => {
       ).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
     })
 
+    it('still blocks public posts from embedding stratos records via recordWithMedia', () => {
+      expect(() =>
+        StratosValidator.assertBskyNoCrossNamespaceEmbed(
+          {
+            embed: {
+              $type: 'app.bsky.embed.recordWithMedia',
+              record: {
+                $type: 'app.bsky.embed.record',
+                record: {
+                  uri: 'at://did:plc:spikespiegel/zone.stratos.feed.post/3kpriv',
+                  cid: 'bafyabc',
+                },
+              },
+              media: { $type: 'app.bsky.embed.images', images: [] },
+            },
+          },
+          'app.bsky.feed.post',
+        ),
+      ).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
+    })
+
     it('handles null, primitive, non-string embed fields, and invalid policies cleanly', () => {
       expect(() => assertStratosEmbedAllowed(null, 'stratos-only')).not.toThrow()
       expect(() =>

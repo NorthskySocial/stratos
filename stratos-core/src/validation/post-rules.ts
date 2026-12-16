@@ -109,15 +109,19 @@ export function assertNoCrossNamespaceEmbed(
       ? 'cannot embed bsky content'
       : 'cannot embed stratos content'
 
-  // Check direct record embeds
+  // Check direct record embeds and nested recordWithMedia embeds
   const recordEmbed = embed as {
-    record?: { uri?: string }
+    record?: { uri?: string; record?: { uri?: string } }
     media?: unknown
   }
 
-  const embeddedUri = recordEmbed.record?.uri
-  if (embeddedUri && isInvalidUri(embeddedUri)) {
-    throw new StratosValidationError(errorMessage, 'CrossNamespaceEmbed')
+  for (const embeddedUri of [
+    recordEmbed.record?.uri,
+    recordEmbed.record?.record?.uri,
+  ]) {
+    if (isInvalidUri(embeddedUri as string)) {
+      throw new StratosValidationError(errorMessage, 'CrossNamespaceEmbed')
+    }
   }
 
   // Check record-with-media embeds
