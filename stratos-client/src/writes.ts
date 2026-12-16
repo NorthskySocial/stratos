@@ -161,22 +161,30 @@ const send = async <T>(
   return { ok: true, value: (await response.json()) as T }
 }
 
+const pdsDefaultValidate = (
+  target: RepositoryTarget,
+  validate: boolean | undefined,
+): { validate?: boolean } =>
+  target.kind === 'pds' && validate === undefined ? { validate: false } : {}
+
 export const createBoundaryRecord = (
   client: BoundaryWriteClient,
   { boundary, ...fields }: CreateBoundaryRecordInput,
 ): Promise<BoundaryWriteResult<RecordWriteOutput>> =>
-  send(client, 'createRecord', boundary, (address) => ({
+  send(client, 'createRecord', boundary, (address, target) => ({
     ...address,
     ...fields,
+    ...pdsDefaultValidate(target, fields.validate),
   }))
 
 export const putBoundaryRecord = (
   client: BoundaryWriteClient,
   { boundary, ...fields }: PutBoundaryRecordInput,
 ): Promise<BoundaryWriteResult<RecordWriteOutput>> =>
-  send(client, 'putRecord', boundary, (address) => ({
+  send(client, 'putRecord', boundary, (address, target) => ({
     ...address,
     ...fields,
+    ...pdsDefaultValidate(target, fields.validate),
   }))
 
 /** Deletes one record from a boundary; a missing record is not an error. */

@@ -3791,3 +3791,152 @@ async fn disabled_collection_preserves_set_hash_in_archive_and_poll_without_proj
             .any(|(collection, rkey, _)| collection == REPOST && rkey == "repost-2")
     );
 }
+
+#[tokio::test]
+async fn pds_custody_likes_and_unlikes_update_like_count_and_viewer_like_for_both_custodies() {
+    use crate::{
+        feed_service::{FeedQuery, FeedService, ViewerAuthorization},
+        feeds::{FeedDescription, FeedRegistry},
+        store::{ActorPage, FeedFilter, InteractionChanges, ProjectionPost},
+    };
+
+    let scene = Scene::new();
+    scene.lifecycle.session_established();
+    scene.lifecycle.mark_labels_current();
+    let generation = scene.lifecycle.begin_reconciliation();
+    assert!(scene.lifecycle.complete_reconciliation(
+        generation,
+        crate::readiness::ReconciliationOutcome {
+            errors: 0,
+            truncated: false,
+        },
+    ));
+    let stratos_post_uri = format!("at://did:plc:spikespiegel/{POST}/swordfish");
+    scene
+        .lifecycle
+        .apply_actor_page(ActorPage {
+            authority_did: AUTHORITY.to_owned(),
+            actor_did: "did:plc:spikespiegel".to_owned(),
+            sequence: 1,
+            upserts: vec![ProjectionPost {
+                uri: stratos_post_uri.clone(),
+                author_did: "did:plc:spikespiegel".to_owned(),
+                cid: "bafyswordfish".to_owned(),
+                sort_at: OBSERVED.to_owned(),
+                indexed_at: OBSERVED.to_owned(),
+                retained_at: RETAINED.to_owned(),
+                record_json: serde_json::to_vec(&post("See you space cowboy")).unwrap(),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec![BOUNDARY.to_owned()],
+            }],
+            deletes: Vec::new(),
+            updated_at: OBSERVED.to_owned(),
+            interactions: InteractionChanges::default(),
+        })
+        .unwrap();
+
+    scene.host.edit(JET, |repo| {
+        repo.put(2, POST, "hammerhead", post("Ganymede elegy"));
+    });
+    assert_eq!(scene.cycle(JET).await, VerifiedSyncOutcome::Replaced);
+    let pds_post_uri = format!("{SPACE}/{JET}/{POST}/hammerhead");
+
+    scene.host.edit(FAYE, |repo| {
+        repo.put(
+            2,
+            LIKE,
+            "like-stratos",
+            json!({ "$type": LIKE, "subject": { "uri": stratos_post_uri } }),
+        );
+        repo.put(
+            3,
+            LIKE,
+            "like-pds",
+            json!({ "$type": LIKE, "subject": { "uri": pds_post_uri } }),
+        );
+    });
+    assert_eq!(scene.cycle(FAYE).await, VerifiedSyncOutcome::Replaced);
+
+    let feeds = FeedRegistry::new([FeedDescription {
+        id: "bebop".to_owned(),
+        boundary: BOUNDARY.to_owned(),
+        display_name: None,
+        description: None,
+    }])
+    .unwrap();
+    let boundaries = [BOUNDARY.to_owned()];
+
+    let serve_for = |viewer_did: &str| {
+        scene.lifecycle.read(|projection| {
+            FeedService::new(&feeds, projection)
+                .serve(
+                    ViewerAuthorization {
+                        did: viewer_did,
+                        boundaries: &boundaries,
+                        expires_at: 10_000,
+                    },
+                    FeedQuery {
+                        feed_id: "bebop",
+                        cursor: None,
+                        limit: 50,
+                        filter: FeedFilter::PostsWithReplies,
+                        now: 100,
+                        as_of: AS_OF,
+                        blob_base_url: "https://feedgen.example.test",
+                    },
+                )
+                .unwrap()
+        })
+    };
+
+    let faye_feed = serve_for(FAYE);
+    assert_eq!(faye_feed.feed.len(), 2);
+    let faye_stratos = faye_feed
+        .feed
+        .iter()
+        .find(|item| item.post.uri == stratos_post_uri)
+        .unwrap();
+    let faye_pds = faye_feed
+        .feed
+        .iter()
+        .find(|item| item.post.uri == pds_post_uri)
+        .unwrap();
+    assert_eq!(faye_stratos.post.like_count, 1);
+    assert_eq!(
+        faye_stratos.post.viewer.like.as_deref(),
+        Some(format!("{SPACE}/{FAYE}/{LIKE}/like-stratos").as_str())
+    );
+    assert_eq!(faye_pds.post.like_count, 1);
+    assert_eq!(
+        faye_pds.post.viewer.like.as_deref(),
+        Some(format!("{SPACE}/{FAYE}/{LIKE}/like-pds").as_str())
+    );
+
+    let jet_feed = serve_for(JET);
+    let jet_stratos = jet_feed
+        .feed
+        .iter()
+        .find(|item| item.post.uri == stratos_post_uri)
+        .unwrap();
+    let jet_pds = jet_feed
+        .feed
+        .iter()
+        .find(|item| item.post.uri == pds_post_uri)
+        .unwrap();
+    assert_eq!(jet_stratos.post.like_count, 1);
+    assert_eq!(jet_stratos.post.viewer.like, None);
+    assert_eq!(jet_pds.post.like_count, 1);
+    assert_eq!(jet_pds.post.viewer.like, None);
+
+    scene.host.edit(FAYE, |repo| {
+        repo.remove(4, LIKE, "like-stratos");
+        repo.remove(5, LIKE, "like-pds");
+    });
+    assert_eq!(scene.cycle(FAYE).await, VerifiedSyncOutcome::Promoted);
+
+    let faye_after = serve_for(FAYE);
+    for item in &faye_after.feed {
+        assert_eq!(item.post.like_count, 0);
+        assert_eq!(item.post.viewer.like, None);
+    }
+}

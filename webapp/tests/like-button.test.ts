@@ -1,7 +1,8 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte'
 import type { StratosEnrollment } from '../src/lib/stratos'
 import type { FeedPost } from '../src/lib/feed'
+import { SPACE_WRITE_SCOPE } from '../src/lib/auth'
 import LikeButton from '../src/lib/LikeButton.svelte'
 import {
   startStratosResponder,
@@ -9,10 +10,14 @@ import {
 } from './helpers/stratos-responder'
 
 const STRATOS_ORIGIN = 'https://stratos.example'
-const BOUNDARY = 'did:web:stratos.example/nerve'
+const STRATOS_DID = 'did:web:stratos.example'
+const BOUNDARY = `${STRATOS_DID}/nerve`
+const SPACE_URI = `at:space/${STRATOS_DID}/zone.stratos.space.feed/nerve`
 const VIEWER = 'did:plc:shinji'
 const POST_URI = 'at://did:plc:misato/zone.stratos.feed.post/3kcurry'
+const SPACE_POST_URI = `${SPACE_URI}/did:plc:misato/zone.stratos.feed.post/3kcurry`
 const LIKE_URI = `at://${VIEWER}/app.bsky.feed.like/3kunit01`
+const SPACE_LIKE_URI = `${SPACE_URI}/${VIEWER}/app.bsky.feed.like/3kunit01`
 
 let responder: StratosResponder
 
@@ -60,8 +65,15 @@ function post(overrides: Partial<FeedPost> = {}): FeedPost {
 function renderButton(
   custody: StratosEnrollment['custody'],
   feedPost: FeedPost,
+  scope = SPACE_WRITE_SCOPE,
 ) {
   const session = responder.session(VIEWER, STRATOS_ORIGIN)
+  session.getTokenInfo.mockResolvedValue({ scope })
+  if (custody === 'pds') {
+    session.fetchHandler.mockImplementation((url: string, init?: RequestInit) =>
+      fetch(`${responder.origin}${url}`, init),
+    )
+  }
   const view = render(LikeButton, {
     props: {
       post: feedPost,
@@ -137,19 +149,170 @@ describe('LikeButton.svelte', () => {
     expect(screen.getByText('1 like')).toBeInTheDocument()
   })
 
-  it('disables the button with a reason for PDS custody and sends nothing', async () => {
-    renderButton('pds', post())
+  it('likes a PDS-hosted post through com.atproto.space.createRecord with validate false', async () => {
+    responder.respondWith(200, {
+      uri: SPACE_LIKE_URI,
+      cid: 'bafyreipdslike',
+    })
+    renderButton('pds', post({ uri: SPACE_POST_URI }))
 
-    const button = screen.getByRole('button', { name: 'Like' })
-    expect(button).toBeDisabled()
-    expect(
-      screen.getByText(
-        /Likes are not available for PDS-hosted private posts yet/i,
-      ),
-    ).toBeInTheDocument()
-    await fireEvent.click(button)
+    await fireEvent.click(screen.getByRole('button', { name: 'Like' }))
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Unlike' }),
+      ).toBeInTheDocument(),
+    )
+    expect(responder.requests).toEqual([
+      {
+        method: 'POST',
+        path: '/xrpc/com.atproto.space.createRecord',
+        body: {
+          space: SPACE_URI,
+          repo: VIEWER,
+          collection: 'app.bsky.feed.like',
+          validate: false,
+          record: {
+            $type: 'app.bsky.feed.like',
+            subject: { uri: SPACE_POST_URI, cid: 'bafyreikaji' },
+            createdAt: expect.any(String),
+          },
+        },
+      },
+    ])
+    expect(screen.getByText('3 likes')).toBeInTheDocument()
+  })
+
+  it('unlikes a PDS-hosted like URI through com.atproto.space.deleteRecord', async () => {
+    renderButton(
+      'pds',
+      post({ uri: SPACE_POST_URI, viewer: { like: SPACE_LIKE_URI } }),
+    )
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Unlike' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Like' })).toBeInTheDocument(),
+    )
+    expect(responder.requests).toEqual([
+      {
+        method: 'POST',
+        path: '/xrpc/com.atproto.space.deleteRecord',
+        body: {
+          space: SPACE_URI,
+          repo: VIEWER,
+          collection: 'app.bsky.feed.like',
+          rkey: '3kunit01',
+        },
+      },
+    ])
+    expect(screen.getByText('1 like')).toBeInTheDocument()
+  })
+
+  it('prompts re-authorization without sending when PDS space write scope is missing', async () => {
+    const postOnlyScope = SPACE_WRITE_SCOPE.replace(
+      '&collection=app.bsky.feed.like',
+      '',
+    )
+    renderButton('pds', post({ uri: SPACE_POST_URI }), postOnlyScope)
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Like' }))
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Sign out and authorize the app again to like posts/i),
+      ).toBeInTheDocument(),
+    )
     expect(responder.requests).toEqual([])
+    expect(screen.getByText('2 likes')).toBeInTheDocument()
+  })
+
+  it('shows a retryable error without sending when PDS space write scope lookup is unavailable', async () => {
+    const session = responder.session(VIEWER, STRATOS_ORIGIN)
+    session.getTokenInfo = vi
+      .fn()
+      .mockRejectedValue(new Error('token lookup offline'))
+    session.fetchHandler.mockImplementation((url: string, init?: RequestInit) =>
+      fetch(`${responder.origin}${url}`, init),
+    )
+    render(LikeButton, {
+      props: {
+        post: post({ uri: SPACE_POST_URI }),
+        session,
+        enrollment: enrollment('pds'),
+        attestationVerified: true,
+      },
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Like' }))
+
+    await waitFor(() =>
+      expect(screen.getByText(/Could not like the post/i)).toBeInTheDocument(),
+    )
+    expect(responder.requests).toEqual([])
+    expect(screen.getByText('2 likes')).toBeInTheDocument()
+  })
+
+  it('refuses to unlike a PDS like URI from another author or space without sending', async () => {
+    renderButton(
+      'pds',
+      post({
+        uri: SPACE_POST_URI,
+        viewer: {
+          like: `${SPACE_URI}/did:plc:asuka/app.bsky.feed.like/3kunit01`,
+        },
+      }),
+    )
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Unlike' }))
+
+    await waitFor(() =>
+      expect(screen.getByText(/Could not like the post/i)).toBeInTheDocument(),
+    )
+    expect(responder.requests).toEqual([])
+  })
+
+  it('refreshes to adopt an existing like when PDS createRecord returns RecordAlreadyExists', async () => {
+    responder.respondWith(400, {
+      error: 'RecordAlreadyExists',
+      message: 'Like already exists.',
+    })
+    const onrefresh = vi.fn().mockResolvedValue(undefined)
+    const session = responder.session(VIEWER, STRATOS_ORIGIN)
+    session.getTokenInfo.mockResolvedValue({ scope: SPACE_WRITE_SCOPE })
+    session.fetchHandler.mockImplementation((url: string, init?: RequestInit) =>
+      fetch(`${responder.origin}${url}`, init),
+    )
+    render(LikeButton, {
+      props: {
+        post: post({ uri: SPACE_POST_URI }),
+        session,
+        enrollment: enrollment('pds'),
+        attestationVerified: true,
+        onrefresh,
+      },
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Like' }))
+
+    await waitFor(() => expect(onrefresh).toHaveBeenCalledOnce())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('prompts re-authorization when PDS createRecord returns ScopeUpgradeRequired', async () => {
+    responder.respondWith(403, {
+      error: 'ScopeUpgradeRequired',
+      message: 'Scope upgrade required.',
+    })
+    renderButton('pds', post({ uri: SPACE_POST_URI }))
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Like' }))
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Sign out and authorize the app again to like posts/i),
+      ).toBeInTheDocument(),
+    )
   })
 
   it('asks the member to authorize again when the grant predates likes', async () => {
@@ -270,19 +433,19 @@ describe('LikeButton.svelte', () => {
     const props = {
       session,
       enrollment: enrollment('pds'),
-      attestationVerified: true,
+      attestationVerified: false,
     }
     render(LikeButton, { props: { ...props, post: post() } })
     render(LikeButton, {
       props: { ...props, post: post({ uri: `${POST_URI}b` }) },
     })
 
-    const notes = screen.getAllByText(/Likes are not available/i)
+    const notes = screen.getAllByText(/Liking requires a valid enrollment attestation/i)
     expect(notes).toHaveLength(2)
     expect(notes[0].id).not.toBe(notes[1].id)
     for (const button of screen.getAllByRole('button', { name: 'Like' })) {
       expect(button).toHaveAccessibleDescription(
-        /Likes are not available for PDS-hosted private posts yet/i,
+        /Liking requires a valid enrollment attestation/i,
       )
     }
     const ids = screen
@@ -291,15 +454,20 @@ describe('LikeButton.svelte', () => {
     expect(new Set(ids).size).toBe(2)
   })
 
-  it.each([false, null])(
-    'disables the button with a reason when the attestation is %s and sends nothing',
-    async (attestationVerified) => {
+  it.each([
+    { custody: 'stratos' as const, attestationVerified: false },
+    { custody: 'stratos' as const, attestationVerified: null },
+    { custody: 'pds' as const, attestationVerified: false },
+    { custody: 'pds' as const, attestationVerified: null },
+  ])(
+    'disables the button for $custody custody when the attestation is $attestationVerified and sends nothing',
+    async ({ custody, attestationVerified }) => {
       const session = responder.session(VIEWER, STRATOS_ORIGIN)
       render(LikeButton, {
         props: {
           post: post(),
           session,
-          enrollment: enrollment('stratos'),
+          enrollment: enrollment(custody),
           attestationVerified,
         },
       })

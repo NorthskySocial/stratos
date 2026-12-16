@@ -103,6 +103,24 @@ describe('createBrowserAuth', () => {
         scope:
           'space:zone.stratos.space.feed?authority=did%3Aweb%3A127.0.0.1%253A3100&collection=zone.stratos.feed.post&action=read&action=create&action=delete',
       },
+      {
+        who: 'multi-collection webapp (post and like, read, create, delete)',
+        config: {
+          serviceDid: SPACE_AUTHORITY,
+          collections: ['zone.stratos.feed.post', 'app.bsky.feed.like'] as const,
+          actions: ['read', 'create', 'delete'] as const,
+        },
+        scope: `${FEED_SPACE_SCOPE_HEAD}&collection=app.bsky.feed.like&action=read&action=create&action=delete`,
+      },
+      {
+        who: 'empty collections falls back to single collection',
+        config: {
+          serviceDid: SPACE_AUTHORITY,
+          collections: [] as const,
+          collection: 'app.bsky.feed.like',
+        },
+        scope: `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=app.bsky.feed.like&action=read&action=create`,
+      },
     ])('builds $who byte for byte', ({ config, scope }) => {
       expect(buildSpaceWriteScope(config)).toBe(scope)
     })
@@ -117,33 +135,217 @@ describe('createBrowserAuth', () => {
       expect(scope.match(/collection=/g)).toHaveLength(1)
     })
 
-    it('compares a granted scope by exact string, not by meaning', async () => {
-      const granted = buildSpaceWriteScope({
+    it('matches space scopes semantically regardless of parameter order', async () => {
+      const requested = buildSpaceWriteScope({
         serviceDid: SPACE_AUTHORITY,
+        collections: ['zone.stratos.feed.post', 'app.bsky.feed.like'],
         actions: ['read', 'create', 'delete'],
       })
+      const reorderedGrant =
+        `space:zone.stratos.space.feed?action=delete&collection=app.bsky.feed.like` +
+        `&authority=${ENCODED_AUTHORITY}&action=create&collection=zone.stratos.feed.post` +
+        `&action=read&collection=app.bsky.feed.repost`
       const session = {
         getTokenInfo: vi
           .fn()
-          .mockResolvedValue({ scope: `atproto ${granted}` }),
+          .mockResolvedValue({ scope: `atproto ${reorderedGrant}` }),
       }
       const auth = createAuth()
-      const reordered = granted.replace(
-        'action=read&action=create&action=delete',
-        'action=delete&action=create&action=read',
-      )
 
-      await expect(auth.hasScope(session as never, granted)).resolves.toBe(true)
-      await expect(auth.hasScope(session as never, reordered)).resolves.toBe(
+      await expect(auth.hasScope(session, requested)).resolves.toBe(true)
+      await expect(auth.hasScope(session, 'atproto')).resolves.toBe(true)
+      await expect(auth.hasScope(session, 'transition:generic')).resolves.toBe(
         false,
       )
-      await expect(
-        auth.hasScope(session as never, granted.replace('&action=delete', '')),
-      ).resolves.toBe(false)
-      await expect(
-        auth.hasScope(session as never, granted.slice(0, -1)),
-      ).resolves.toBe(false)
       expect(session.getTokenInfo).toHaveBeenCalledWith(false)
+    })
+
+    it('accepts wildcard collection grants and space-wide grants for skey requests', async () => {
+      const auth = createAuth()
+      const requestedSkey = `${FEED_SPACE_SCOPE_HEAD}&skey=bebop&action=read`
+      const spaceWideWildcard = `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=*&action=read&action=create`
+
+      const session = {
+        getTokenInfo: vi.fn().mockResolvedValue({ scope: spaceWideWildcard }),
+      }
+
+      await expect(auth.hasScope(session, requestedSkey)).resolves.toBe(true)
+      await expect(auth.hasScope(session, FEED_SPACE_SCOPE_HEAD + '&action=read')).resolves.toBe(true)
+    })
+
+    it('rejects grants missing a requested collection or action', async () => {
+      const auth = createAuth()
+      const requestedPostAndLike = buildSpaceWriteScope({
+        serviceDid: SPACE_AUTHORITY,
+        collections: ['zone.stratos.feed.post', 'app.bsky.feed.like'],
+        actions: ['read', 'create', 'delete'],
+      })
+      const postOnlyGrant = buildSpaceWriteScope({
+        serviceDid: SPACE_AUTHORITY,
+        collections: ['zone.stratos.feed.post'],
+        actions: ['read', 'create', 'delete'],
+      })
+      const missingDeleteGrant = buildSpaceWriteScope({
+        serviceDid: SPACE_AUTHORITY,
+        collections: ['zone.stratos.feed.post', 'app.bsky.feed.like'],
+        actions: ['read', 'create'],
+      })
+
+      await expect(
+        auth.hasScope(
+          {
+            getTokenInfo: vi
+              .fn()
+              .mockResolvedValue({ scope: `atproto ${postOnlyGrant}` }),
+          },
+          requestedPostAndLike,
+        ),
+      ).resolves.toBe(false)
+
+      await expect(
+        auth.hasScope(
+          {
+            getTokenInfo: vi
+              .fn()
+              .mockResolvedValue({ scope: `atproto ${missingDeleteGrant}` }),
+          },
+          requestedPostAndLike,
+        ),
+      ).resolves.toBe(false)
+    })
+
+    it('enforces skey narrowing and exact space/authority checks', async () => {
+      const auth = createAuth()
+      const spaceWide = `${FEED_SPACE_SCOPE_HEAD}&action=read&action=create`
+      const skeyGrant = `${FEED_SPACE_SCOPE_HEAD}&skey=bebop&action=read&action=create`
+      const skeySession = {
+        getTokenInfo: vi.fn().mockResolvedValue({ scope: skeyGrant }),
+      }
+
+      await expect(auth.hasScope(skeySession, spaceWide)).resolves.toBe(false)
+      await expect(
+        auth.hasScope(
+          skeySession,
+          `${FEED_SPACE_SCOPE_HEAD}&skey=redtail&action=read`,
+        ),
+      ).resolves.toBe(false)
+      await expect(
+        auth.hasScope(
+          skeySession,
+          `${FEED_SPACE_SCOPE_HEAD}&skey=bebop&action=create&action=read`,
+        ),
+      ).resolves.toBe(true)
+
+      await expect(
+        auth.hasScope(
+          {
+            getTokenInfo: vi.fn().mockResolvedValue({
+              scope: `space:zone.stratos.space.other?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post&action=read`,
+            }),
+          },
+          `${FEED_SPACE_SCOPE_HEAD}&action=read`,
+        ),
+      ).resolves.toBe(false)
+
+      await expect(
+        auth.hasScope(
+          {
+            getTokenInfo: vi.fn().mockResolvedValue({
+              scope: `space:zone.stratos.space.feed?authority=did%3Aplc%3Avicious&collection=zone.stratos.feed.post&action=read`,
+            }),
+          },
+          `${FEED_SPACE_SCOPE_HEAD}&action=read`,
+        ),
+      ).resolves.toBe(false)
+    })
+
+    it('rejects malformed or unknown-parameter space scopes', async () => {
+      const auth = createAuth()
+      const requested = `${FEED_SPACE_SCOPE_HEAD}&action=read`
+      const malformedGrants = [
+        'space:zone.stratos.space.feed',
+        `other:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post&action=read`,
+        `space:?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?authority=&collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&skey=&collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&skey=a&skey=b&collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=&collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post&action=&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post&action=read&manage=create`,
+      ]
+
+      for (const badGrant of malformedGrants) {
+        await expect(
+          auth.hasScope(
+            {
+              getTokenInfo: vi.fn().mockResolvedValue({ scope: badGrant }),
+            },
+            requested,
+          ),
+          badGrant,
+        ).resolves.toBe(false)
+      }
+
+      // Repeated skey on a grant must fail even if either value matches the request.
+      for (const badSkeyGrant of [
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&skey=a&skey=b&collection=zone.stratos.feed.post&action=read`,
+        `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&skey=b&skey=a&collection=zone.stratos.feed.post&action=read`,
+      ]) {
+        await expect(
+          auth.hasScope(
+            {
+              getTokenInfo: vi.fn().mockResolvedValue({ scope: badSkeyGrant }),
+            },
+            `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&skey=b&collection=zone.stratos.feed.post&action=read`,
+          ),
+          badSkeyGrant,
+        ).resolves.toBe(false)
+      }
+
+      // Requests missing required params must not match grants that also omit them.
+      for (const [grant, req] of [
+        [
+          `space:zone.stratos.space.feed?action=read&collection=zone.stratos.feed.post`,
+          `space:zone.stratos.space.feed?collection=zone.stratos.feed.post&action=read`,
+        ],
+        [
+          `space:zone.stratos.space.feed?action=read&authority=${ENCODED_AUTHORITY}`,
+          `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&action=read`,
+        ],
+        [
+          `space:zone.stratos.space.feed?collection=zone.stratos.feed.post&authority=${ENCODED_AUTHORITY}`,
+          `space:zone.stratos.space.feed?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post`,
+        ],
+      ] as const) {
+        await expect(
+          auth.hasScope(
+            { getTokenInfo: vi.fn().mockResolvedValue({ scope: grant }) },
+            req,
+          ),
+          `${grant} vs ${req}`,
+        ).resolves.toBe(false)
+      }
+
+      const validSession = {
+        getTokenInfo: vi.fn().mockResolvedValue({ scope: requested }),
+      }
+      await expect(
+        auth.hasScope(validSession, 'space:zone.stratos.space.feed'),
+      ).resolves.toBe(false)
+      await expect(
+        auth.hasScope(
+          {
+            getTokenInfo: vi.fn().mockResolvedValue({
+              scope: `space:?authority=${ENCODED_AUTHORITY}&action=read&collection=zone.stratos.feed.post`,
+            }),
+          },
+          `space:?authority=${ENCODED_AUTHORITY}&collection=zone.stratos.feed.post&action=read`,
+        ),
+      ).resolves.toBe(false)
     })
   })
 

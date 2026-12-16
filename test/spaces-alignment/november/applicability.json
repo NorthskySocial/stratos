@@ -1133,7 +1133,8 @@
         "webapp/src/lib/feed.ts",
         "webapp/src/lib/Composer.svelte",
         "webapp/src/lib/post-deletion.ts",
-        "webapp/src/lib/PostCard.svelte"
+        "webapp/src/lib/PostCard.svelte",
+        "webapp/src/lib/LikeButton.svelte"
       ],
       "workstream": "schemas-and-clients",
       "status": "pending-upstream",

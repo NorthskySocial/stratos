@@ -625,9 +625,11 @@ boundary`.
   `boundary` parameter names it. If the body has one, it must name exactly that boundary. An
   entry that carries its own `$type` is a `BoundaryMismatch`.
 
-A member who hosts their own repo (`pds` custody) cannot like or repost yet. The space type
-declaration `zone.stratos.space.feed` must be published with the like and repost collections, and
-the client's PDS space scope must list those collections.
+A member who hosts their own repo (`pds` custody) can like posts once the published space type
+declaration `zone.stratos.space.feed` includes `app.bsky.feed.like` and the client's PDS space
+scope lists `collection=app.bsky.feed.like` (`createBoundaryRecord` and `putBoundaryRecord`
+default `validate: false` on `pds` targets when `validate` is omitted). Reposts remain
+unsupported in the webapp.
 
 ### Differences from the upstream `com.atproto.space` procedures
 

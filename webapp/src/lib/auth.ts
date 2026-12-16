@@ -6,6 +6,10 @@ import {
 } from '@northskysocial/stratos-browser'
 import type { OAuthSession } from '@atproto/oauth-client-browser'
 
+const SPACE_WRITE_COLLECTIONS = [
+  'zone.stratos.feed.post',
+  'app.bsky.feed.like',
+] as const
 const SPACE_WRITE_ACTIONS = ['read', 'create', 'delete'] as const
 
 /** Build the webapp's canonical Stratos feed-space write scope. */
@@ -14,6 +18,7 @@ export function buildSpaceWriteScope(
 ): string {
   return buildSharedSpaceWriteScope({
     serviceDid,
+    collections: SPACE_WRITE_COLLECTIONS,
     actions: SPACE_WRITE_ACTIONS,
   })
 }
@@ -56,6 +61,7 @@ const auth = createBrowserAuth({
   scopes: [...buildStratosScopes(), 'repo:app.bsky.feed.post?action=create'],
   spaceWriteScope: {
     serviceDid: import.meta.env.VITE_STRATOS_SERVICE_DID,
+    collections: SPACE_WRITE_COLLECTIONS,
     actions: SPACE_WRITE_ACTIONS,
   },
   handleResolver: HANDLE_RESOLVER,
@@ -70,16 +76,16 @@ const auth = createBrowserAuth({
   },
 })
 
-/** Check whether a session has the space scope used for PDS-hosted posts. */
+/** Check whether a session has the space scope used for PDS-hosted posts and likes. */
 export async function hasSpaceWriteScope(
-  session: OAuthSession,
+  session: Pick<OAuthSession, 'getTokenInfo'>,
 ): Promise<boolean> {
   return auth.hasScope(session, SPACE_WRITE_SCOPE)
 }
 
 /** Distinguish a missing space scope from a token-information lookup failure. */
 export async function getSpaceWriteScopeStatus(
-  session: OAuthSession,
+  session: Pick<OAuthSession, 'getTokenInfo'>,
 ): Promise<SpaceWriteScopeStatus> {
   return auth.getScopeStatus(session, SPACE_WRITE_SCOPE)
 }
