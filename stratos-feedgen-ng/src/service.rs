@@ -337,6 +337,14 @@ impl ProjectionReader {
         &self,
         request: ReadRequest<'_>,
     ) -> Result<Option<(ReadToken, FeedPage)>, StoreError> {
+        self.prepare_filtered(request, crate::store::FeedFilter::PostsWithReplies)
+    }
+
+    pub fn prepare_filtered(
+        &self,
+        request: ReadRequest<'_>,
+        filter: crate::store::FeedFilter,
+    ) -> Result<Option<(ReadToken, FeedPage)>, StoreError> {
         let Some(token) = self.admission.begin(
             request.viewer,
             request.boundary,
@@ -345,8 +353,9 @@ impl ProjectionReader {
         ) else {
             return Ok(None);
         };
-        let mut page = self.store.list_posts_by_boundary(
+        let mut page = self.store.list_posts_by_boundary_filtered(
             request.boundary,
+            filter,
             request.cursor,
             request.limit,
             request.as_of,
@@ -362,6 +371,12 @@ impl ProjectionReader {
             &uris,
             request.as_of,
         )?;
+        for (uri, count) in self
+            .store
+            .reply_counts(request.boundary, &uris, request.as_of)?
+        {
+            page.summaries.entry(uri).or_default().reply_count = count;
+        }
         Ok(Some((token, page)))
     }
     pub fn prepare_blob(

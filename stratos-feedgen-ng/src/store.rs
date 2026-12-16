@@ -377,11 +377,20 @@ pub struct BlobPost {
     pub boundaries: Vec<String>,
 }
 
+/// Controls whether feed pages include replies or only top-level posts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FeedFilter {
+    #[default]
+    PostsWithReplies,
+    PostsNoReplies,
+}
+
 /// What one viewer may see of the likes and reposts of one post.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct InteractionSummary {
     pub like_count: u32,
     pub repost_count: u32,
+    pub reply_count: u32,
     pub viewer_like: Option<String>,
     pub viewer_repost: Option<String>,
 }
@@ -405,6 +414,21 @@ fn feed_post_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FeedPost> {
         boundaries: serde_json::from_str(&row.get::<_, String>(7)?)
             .map_err(|_| rusqlite::Error::InvalidQuery)?,
     })
+}
+
+pub(crate) fn extract_reply_uris(record_json: &[u8]) -> (Option<String>, Option<String>) {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(record_json) else {
+        return (None, None);
+    };
+    let Some(reply) = value.get("reply") else {
+        return (None, None);
+    };
+    let extract_valid_uri = |key: &str| -> Option<String> {
+        let uri = reply.get(key)?.get("uri")?.as_str()?;
+        (uri.len() <= MAX_SUBJECT_URI_BYTES && crate::identifier::RecordUri::parse(uri).is_ok())
+            .then(|| uri.to_owned())
+    };
+    (extract_valid_uri("parent"), extract_valid_uri("root"))
 }
 
 fn projection_bytes(post: &ProjectionPost) -> i64 {

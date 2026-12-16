@@ -382,6 +382,52 @@ const MIGRATIONS: &[Migration] = &[
         CREATE INDEX label_subject_author_idx ON label_subject(authority_did, author_did, state);
     "#,
     },
+    Migration {
+        version: 13,
+        sql: r#"
+        ALTER TABLE post ADD COLUMN reply_parent_uri TEXT;
+        ALTER TABLE post ADD COLUMN reply_root_uri TEXT;
+        CREATE INDEX post_reply_parent_idx
+          ON post(reply_parent_uri, sort_at ASC, uri ASC)
+          WHERE reply_parent_uri IS NOT NULL;
+        CREATE INDEX post_reply_root_idx
+          ON post(reply_root_uri, sort_at ASC, uri ASC)
+          WHERE reply_root_uri IS NOT NULL;
+        UPDATE post
+          SET reply_parent_uri = CASE
+                WHEN json_valid(CAST(record_json AS TEXT))
+                 AND json_type(CAST(record_json AS TEXT), '$.reply.parent.uri') = 'text'
+                 AND octet_length(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri')) <= 2048
+                 AND (
+                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), 1, 5) = 'at://'
+                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'))
+                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), '/', '')) = 4)
+                   OR
+                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), 1, 9) = 'at:space/'
+                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'))
+                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), '/', '')) = 6)
+                 )
+                THEN json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri')
+                ELSE NULL
+              END,
+              reply_root_uri = CASE
+                WHEN json_valid(CAST(record_json AS TEXT))
+                 AND json_type(CAST(record_json AS TEXT), '$.reply.root.uri') = 'text'
+                 AND octet_length(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri')) <= 2048
+                 AND (
+                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), 1, 5) = 'at://'
+                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'))
+                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), '/', '')) = 4)
+                   OR
+                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), 1, 9) = 'at:space/'
+                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'))
+                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), '/', '')) = 6)
+                 )
+                THEN json_extract(CAST(record_json AS TEXT), '$.reply.root.uri')
+                ELSE NULL
+              END;
+    "#,
+    },
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> rusqlite::Result<()> {
@@ -422,11 +468,12 @@ fn apply_migrations(connection: &mut Connection, migrations: &[Migration]) -> ru
 mod tests {
     use rusqlite::Connection;
 
-    use super::{MIGRATIONS, Migration, apply, apply_migrations};
+    use super::{MIGRATIONS, Migration, apply, apply_migrations, apply_through};
 
     const LAST_VERSION_BEFORE_PURGE: usize = 9;
     const LAST_VERSION_BEFORE_DROP: usize = 10;
     const LAST_VERSION_BEFORE_LABEL_SCOPE: usize = 11;
+    const LAST_VERSION_BEFORE_REPLIES: usize = 12;
 
     #[test]
     fn initializes_the_versioned_projection_schema() {
@@ -436,13 +483,13 @@ mod tests {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         let migration_count: u32 = connection
             .query_row("SELECT COUNT(*) FROM schema_migration", [], |row| {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(migration_count, 12);
+        assert_eq!(migration_count, 13);
         let post_boundary_sql: String = connection
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'post_boundary'",
@@ -622,7 +669,7 @@ mod tests {
     #[test]
     fn rejects_a_database_from_a_newer_store_format() {
         let mut connection = Connection::open_in_memory().unwrap();
-        connection.pragma_update(None, "user_version", 13).unwrap();
+        connection.pragma_update(None, "user_version", 14).unwrap();
 
         assert!(apply(&mut connection).is_err());
     }
@@ -920,7 +967,9 @@ mod tests {
         for (name, query) in [
             (
                 "post",
-                format!("SELECT * FROM post WHERE uri IN {custody_posts} ORDER BY uri"),
+                format!(
+                    "SELECT uri, author_did, cid, sort_at, indexed_at, retained_at, projection_bytes, record_json, blob_refs_json, row_version FROM post WHERE uri IN {custody_posts} ORDER BY uri"
+                ),
             ),
             (
                 "post_boundary",
@@ -1196,10 +1245,10 @@ mod tests {
     }
 
     #[test]
-    fn a_database_at_version_thirteen_is_refused_and_left_alone() {
+    fn a_database_at_version_fourteen_is_refused_and_left_alone() {
         let mut connection = old_build_memory_database();
         apply(&mut connection).unwrap();
-        connection.pragma_update(None, "user_version", 13).unwrap();
+        connection.pragma_update(None, "user_version", 14).unwrap();
         let before = whole_database(&connection);
 
         assert!(apply(&mut connection).is_err());
@@ -1536,7 +1585,7 @@ mod tests {
         let survivors_before = survivors_of_file(&rollback);
         assert_eq!(survivors_of_file(&path), survivors_before);
         let store = EncryptedStore::open(&path, key()).unwrap();
-        assert_eq!(version_of(&store.connection), 12);
+        assert_eq!(version_of(&store.connection), 13);
         assert_eq!(
             survivors(&store.connection),
             survivors_before,
@@ -1557,7 +1606,7 @@ mod tests {
         drop(store);
         let mut store = EncryptedStore::open(&path, key()).unwrap();
         assert_eq!(survivors(&store.connection), survivors_before);
-        assert_eq!(version_of(&store.connection), 12);
+        assert_eq!(version_of(&store.connection), 13);
         store
             .replace_pds_space_members(
                 BOUNDARY,
@@ -1767,7 +1816,7 @@ mod tests {
         let subjects_before = label_subject_rows(&connection);
         assert!(subjects_before.len() >= 2, "{subjects_before:?}");
 
-        apply(&mut connection).unwrap();
+        apply_through(&mut connection, LAST_VERSION_BEFORE_REPLIES).unwrap();
 
         assert_eq!(version_of(&connection), 12);
         assert_eq!(label_subject_rows(&connection), subjects_before);
@@ -1806,7 +1855,7 @@ mod tests {
         };
         assert!(insert_lifted(&connection).is_err());
 
-        apply(&mut connection).unwrap();
+        apply_through(&mut connection, LAST_VERSION_BEFORE_REPLIES).unwrap();
 
         insert_lifted(&connection).unwrap();
     }
@@ -1814,10 +1863,10 @@ mod tests {
     #[test]
     fn a_second_apply_after_the_label_scope_migration_changes_nothing() {
         let mut connection = version_eleven_database_with_a_label_cursor();
-        apply(&mut connection).unwrap();
+        apply_through(&mut connection, LAST_VERSION_BEFORE_REPLIES).unwrap();
         let after_first = whole_database(&connection);
 
-        apply(&mut connection).unwrap();
+        apply_through(&mut connection, LAST_VERSION_BEFORE_REPLIES).unwrap();
 
         assert_eq!(whole_database(&connection), after_first);
         assert_eq!(version_of(&connection), 12);
@@ -1827,7 +1876,7 @@ mod tests {
     fn a_binary_that_knows_eleven_migrations_refuses_a_version_twelve_database_and_leaves_it_alone()
     {
         let mut connection = version_eleven_database_with_a_label_cursor();
-        apply(&mut connection).unwrap();
+        apply_through(&mut connection, LAST_VERSION_BEFORE_REPLIES).unwrap();
         let before = whole_database(&connection);
 
         let older_binary = apply_migrations(
@@ -1869,5 +1918,128 @@ mod tests {
         assert!(outcome.is_err(), "{outcome:?}");
         assert_eq!(version_of(&connection), 11);
         assert_eq!(whole_database(&connection), before);
+    }
+
+    #[test]
+    fn migration_thirteen_backfills_valid_reply_uris_and_leaves_legacy_and_top_level_null() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        apply_through(&mut connection, LAST_VERSION_BEFORE_REPLIES).unwrap();
+        assert_eq!(version_of(&connection), 12);
+
+        let top_level_uri = SPIKE_POST;
+        let stratos_reply_uri = "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-one";
+        let space_reply_uri = format!("{SPACE}/{JET}/zone.stratos.feed.post/reply-two");
+        let legacy_reply_uri = "at://did:plc:edward/zone.stratos.feed.post/reply-legacy-uri";
+        let malformed_reply_uri = "at://did:plc:edward/zone.stratos.feed.post/reply-malformed";
+
+        let stratos_reply_json = serde_json::json!({
+            "$type": "zone.stratos.feed.post",
+            "text": "Bang",
+            "createdAt": THEN,
+            "reply": {
+                "parent": { "uri": SPIKE_POST, "cid": "bafyparent" },
+                "root": { "uri": SPIKE_POST, "cid": "bafyroot" }
+            }
+        });
+        let space_reply_json = serde_json::json!({
+            "$type": "zone.stratos.feed.post",
+            "text": "See you space cowboy",
+            "createdAt": THEN,
+            "reply": {
+                "parent": { "uri": stratos_reply_uri, "cid": "bafyparent2" },
+                "root": { "uri": JET_POST, "cid": "bafyroot2" }
+            }
+        });
+        let legacy_reply_json = serde_json::json!({
+            "$type": "zone.stratos.feed.post",
+            "text": "Legacy",
+            "createdAt": THEN,
+            "reply": {
+                "parent": { "uri": LEGACY_JET_POST, "cid": "bafylegacy" },
+                "root": { "uri": LEGACY_JET_POST, "cid": "bafylegacy" }
+            }
+        });
+        let malformed_reply_json = serde_json::json!({
+            "$type": "zone.stratos.feed.post",
+            "text": "Malformed",
+            "createdAt": THEN,
+            "reply": {
+                "parent": { "uri": 42 },
+                "root": "not-an-object"
+            }
+        });
+
+        for (uri, author, record_json) in [
+            (
+                top_level_uri.to_owned(),
+                SPIKE,
+                serde_json::to_vec(&serde_json::json!({
+                    "$type": "zone.stratos.feed.post",
+                    "text": "Top level",
+                    "createdAt": THEN
+                }))
+                .unwrap(),
+            ),
+            (
+                stratos_reply_uri.to_owned(),
+                FAYE,
+                serde_json::to_vec(&stratos_reply_json).unwrap(),
+            ),
+            (
+                space_reply_uri.clone(),
+                JET,
+                serde_json::to_vec(&space_reply_json).unwrap(),
+            ),
+            (
+                legacy_reply_uri.to_owned(),
+                EDWARD,
+                serde_json::to_vec(&legacy_reply_json).unwrap(),
+            ),
+            (
+                malformed_reply_uri.to_owned(),
+                EDWARD,
+                serde_json::to_vec(&malformed_reply_json).unwrap(),
+            ),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO post (uri, author_did, cid, sort_at, indexed_at, retained_at, projection_bytes, record_json, blob_refs_json, row_version)
+                     VALUES (?1, ?2, 'bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', ?3, ?3, ?4, 64, ?5, CAST('[]' AS BLOB), 0)",
+                    params![uri, author, THEN, LATER, record_json],
+                )
+                .unwrap();
+        }
+
+        apply(&mut connection).unwrap();
+        assert_eq!(version_of(&connection), 13);
+
+        let lookup = |uri: &str| -> (Option<String>, Option<String>) {
+            connection
+                .query_row(
+                    "SELECT reply_parent_uri, reply_root_uri FROM post WHERE uri = ?1",
+                    [uri],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap()
+        };
+
+        assert_eq!(lookup(top_level_uri), (None, None));
+        assert_eq!(
+            lookup(stratos_reply_uri),
+            (Some(SPIKE_POST.to_owned()), Some(SPIKE_POST.to_owned()))
+        );
+        assert_eq!(
+            lookup(&space_reply_uri),
+            (
+                Some(stratos_reply_uri.to_owned()),
+                Some(JET_POST.to_owned())
+            )
+        );
+        assert_eq!(lookup(legacy_reply_uri), (None, None));
+        assert_eq!(lookup(malformed_reply_uri), (None, None));
+
+        let index_names = schema_names(&connection, "index");
+        assert!(index_names.contains(&"post_reply_parent_idx".to_owned()));
+        assert!(index_names.contains(&"post_reply_root_idx".to_owned()));
     }
 }
