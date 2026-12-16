@@ -1964,6 +1964,103 @@ export const stratosLexicons: LexiconDoc[] = [
 },
 {
   "lexicon": 1,
+  "id": "zone.stratos.feedgen.listNotifications",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "List boundary-scoped reply and like notifications on the viewer's posts across Stratos and PDS custody. Requires service-auth.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
+          "cursor": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["notifications"],
+          "properties": {
+            "cursor": {
+              "type": "string"
+            },
+            "notifications": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#notification"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "FeedNotReady"
+        }
+      ]
+    },
+    "notification": {
+      "type": "object",
+      "required": [
+        "uri",
+        "author",
+        "reason",
+        "reasonSubject",
+        "indexedAt",
+        "boundaries"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Notification record URI in at:// or at:space/ form."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid"
+        },
+        "author": {
+          "type": "ref",
+          "ref": "zone.stratos.feedgen.getFeed#authorView"
+        },
+        "reason": {
+          "type": "string",
+          "knownValues": ["reply", "like"]
+        },
+        "reasonSubject": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Subject post URI in at:// or at:space/ form."
+        },
+        "record": {
+          "type": "unknown"
+        },
+        "indexedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "boundaries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minLength": 1
+        }
+      }
+    }
+  }
+},
+{
+  "lexicon": 1,
   "id": "zone.stratos.identity.getKeyHistory",
   "defs": {
     "main": {

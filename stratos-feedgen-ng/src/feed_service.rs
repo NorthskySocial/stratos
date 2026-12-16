@@ -6,8 +6,14 @@ use crate::{
     cursor::FeedCursor,
     feeds::FeedRegistry,
     identifier::RecordUri,
-    service::{PostsReadRequest, ProjectionReader, ReadRequest, ThreadReadRequest},
-    store::{InteractionKind, StoreError, ThreadAncestor, ThreadData},
+    service::{
+        NotificationsReadRequest, PostsReadRequest, ProjectionReader, ReadRequest,
+        ThreadReadRequest,
+    },
+    store::{
+        InteractionKind, NotificationKind, NotificationKinds, StoreError, StoredNotification,
+        ThreadAncestor, ThreadData,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -83,6 +89,37 @@ pub struct ThreadViewPost {
     pub parent: Option<Box<ThreadNode>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub replies: Vec<ThreadViewPost>,
+}
+
+#[derive(Clone, Copy)]
+pub struct NotificationsQuery<'a> {
+    pub cursor: Option<&'a str>,
+    pub limit: u16,
+    pub now: u64,
+    pub as_of: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct NotificationsResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    pub notifications: Vec<NotificationView>,
+}
+
+#[derive(Serialize)]
+pub struct NotificationView {
+    pub uri: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cid: Option<String>,
+    pub author: AuthorView,
+    pub reason: &'static str,
+    #[serde(rename = "reasonSubject")]
+    pub reason_subject: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<serde_json::Value>,
+    #[serde(rename = "indexedAt")]
+    pub indexed_at: String,
+    pub boundaries: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -398,6 +435,64 @@ impl<'a> FeedService<'a> {
             .ok_or(FeedServiceError::FeedNotReady)
     }
 
+    pub(crate) fn serve_notifications_serialized(
+        &self,
+        authorization: ViewerAuthorization<'_>,
+        query: NotificationsQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let mut visible_boundaries: Vec<String> = self
+            .feeds
+            .list()
+            .filter(|feed| {
+                authorization
+                    .boundaries
+                    .iter()
+                    .any(|boundary| boundary == &feed.boundary)
+            })
+            .map(|feed| feed.boundary.clone())
+            .collect();
+        visible_boundaries.sort_unstable();
+        visible_boundaries.dedup();
+        let cursor = query.cursor.and_then(FeedCursor::decode);
+        let kinds = if self.policy.allows_kind(InteractionKind::Like) {
+            NotificationKinds::RepliesAndLikes
+        } else {
+            NotificationKinds::RepliesOnly
+        };
+        let Some((token, page)) = self
+            .reader
+            .prepare_notifications(NotificationsReadRequest {
+                viewer: authorization.did,
+                boundaries: &visible_boundaries,
+                kinds,
+                authority_expires_at: authorization.expires_at,
+                now: query.now,
+                cursor: cursor.as_ref(),
+                limit: query.limit,
+                as_of: query.as_of,
+            })
+            .map_err(FeedServiceError::Store)?
+        else {
+            return Err(FeedServiceError::FeedNotReady);
+        };
+        let notifications = page
+            .notifications
+            .into_iter()
+            .map(|notification| to_notification_view(notification, &visible_boundaries))
+            .collect::<Result<Vec<_>, _>>()?;
+        let count = notifications.len();
+        let response = NotificationsResponse {
+            cursor: page.cursor.map(|cursor| cursor.encode()),
+            notifications,
+        };
+        let bytes =
+            serde_json::to_vec(&response).map_err(|_| FeedServiceError::InvalidProjection)?;
+        self.reader
+            .release(token, bytes, query.now)
+            .map(|bytes| (bytes, count))
+            .ok_or(FeedServiceError::FeedNotReady)
+    }
+
     fn prepare(
         &self,
         authorization: ViewerAuthorization<'_>,
@@ -465,6 +560,38 @@ fn to_feed_view_post(
 ) -> Result<FeedViewPost, FeedServiceError> {
     Ok(FeedViewPost {
         post: to_post_view(post, summary, viewer_boundaries, blob_urls, policy)?,
+    })
+}
+
+fn to_notification_view(
+    notification: StoredNotification,
+    visible_boundaries: &[String],
+) -> Result<NotificationView, FeedServiceError> {
+    let record = notification
+        .record_json
+        .as_deref()
+        .map(serde_json::from_slice)
+        .transpose()
+        .map_err(|_| FeedServiceError::InvalidProjection)?;
+    let reason = match notification.kind {
+        NotificationKind::Reply => "reply",
+        NotificationKind::Like => "like",
+    };
+    Ok(NotificationView {
+        uri: notification.uri,
+        cid: notification.cid,
+        author: AuthorView {
+            did: notification.author_did,
+        },
+        reason,
+        reason_subject: notification.reason_subject,
+        record,
+        indexed_at: notification.indexed_at,
+        boundaries: notification
+            .boundaries
+            .into_iter()
+            .filter(|boundary| visible_boundaries.contains(boundary))
+            .collect(),
     })
 }
 
@@ -1946,5 +2073,159 @@ mod tests {
                 Some(format!("at://{FAYE}/app.bsky.feed.repost/repost-1").as_str())
             );
         });
+    }
+
+    #[test]
+    fn serve_notifications_serialized_returns_mixed_custody_notifications_and_respects_policy() {
+        use crate::config::InteractionPolicy;
+
+        let feeds = registry();
+        let lifecycle = serving_lifecycle(&[SPIKE]);
+        let root_uri = SPIKE_POST;
+        let reply_uri = format!("at://{FAYE}/zone.stratos.feed.post/reply-1");
+        let like_uri = format!("at://{FAYE}/app.bsky.feed.like/like-1");
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: root_uri.to_owned(),
+                    boundaries: vec!["bebop".to_owned(), "red-tail".to_owned()],
+                    ..reader_post()
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: FAYE.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: reply_uri.clone(),
+                    author_did: FAYE.to_owned(),
+                    cid: "bafyreireply".to_owned(),
+                    sort_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                    indexed_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                    retained_at: "2026-09-22T01:00:00.000Z".to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Bell peppers and beef",
+                        "reply": {
+                            "parent": { "uri": root_uri, "cid": "bafyreia" },
+                            "root": { "uri": root_uri, "cid": "bafyreia" },
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned(), "reddragon".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![ProjectionInteraction {
+                        uri: like_uri.clone(),
+                        actor_did: FAYE.to_owned(),
+                        kind: InteractionKind::Like,
+                        subject_uri: root_uri.to_owned(),
+                        boundary: "bebop".to_owned(),
+                        indexed_at: "2026-09-21T01:30:00.000Z".to_owned(),
+                        retained_at: "2026-09-22T01:00:00.000Z".to_owned(),
+                    }],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        let notif_query = super::NotificationsQuery {
+            cursor: None,
+            limit: 50,
+            now: NOW,
+            as_of: AS_OF,
+        };
+        let (bytes, count) = lifecycle
+            .serve_viewer_notifications(SPIKE, &feeds, notif_query)
+            .unwrap();
+        assert_eq!(count, 2);
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed["notifications"][0]["uri"], reply_uri);
+        assert_eq!(parsed["notifications"][0]["reason"], "reply");
+        assert_eq!(parsed["notifications"][0]["reasonSubject"], root_uri);
+        assert_eq!(parsed["notifications"][0]["cid"], "bafyreireply");
+        assert_eq!(
+            parsed["notifications"][0]["record"]["text"],
+            "Bell peppers and beef"
+        );
+        // Boundaries filtered to Spike's visible feed boundaries (reddragon omitted).
+        assert_eq!(
+            parsed["notifications"][0]["boundaries"],
+            serde_json::json!(["bebop"])
+        );
+        assert_eq!(parsed["notifications"][1]["uri"], like_uri);
+        assert_eq!(parsed["notifications"][1]["reason"], "like");
+        assert!(parsed["notifications"][1].get("cid").is_none());
+        assert!(parsed["notifications"][1].get("record").is_none());
+
+        // InteractionPolicy disabling likes suppresses like notifications.
+        let like_disabled = InteractionPolicy::new([InteractionKind::Like]);
+        lifecycle.read(|reader| {
+            let service = FeedService::with_policy(&feeds, reader, &like_disabled);
+            let (filtered_bytes, filtered_count) = service
+                .serve_notifications_serialized(
+                    ViewerAuthorization {
+                        did: SPIKE,
+                        boundaries: &["bebop".to_owned()],
+                        expires_at: NOW + 60,
+                    },
+                    notif_query,
+                )
+                .unwrap();
+            assert_eq!(filtered_count, 1);
+            let filtered_json: serde_json::Value = serde_json::from_slice(&filtered_bytes).unwrap();
+            assert_eq!(filtered_json["notifications"].as_array().unwrap().len(), 1);
+            assert_eq!(filtered_json["notifications"][0]["reason"], "reply");
+
+            // Empty visible_boundaries returns empty array while ready.
+            let (empty_bytes, empty_count) = service
+                .serve_notifications_serialized(
+                    ViewerAuthorization {
+                        did: SPIKE,
+                        boundaries: &["nonexistent".to_owned()],
+                        expires_at: NOW + 60,
+                    },
+                    notif_query,
+                )
+                .unwrap();
+            assert_eq!(empty_count, 0);
+            let empty_json: serde_json::Value = serde_json::from_slice(&empty_bytes).unwrap();
+            assert_eq!(empty_json, serde_json::json!({ "notifications": [] }));
+        });
+
+        // Unready lifecycle with empty visible_boundaries still fails closed with FeedNotReady.
+        lifecycle.begin_reconciliation();
+        assert!(matches!(
+            lifecycle.serve_viewer_notifications(SPIKE, &feeds, notif_query),
+            Err(FeedServiceError::FeedNotReady)
+        ));
+
+        // Corrupt record_json fails closed with InvalidProjection.
+        let bad_view = super::to_notification_view(
+            crate::store::StoredNotification {
+                uri: reply_uri,
+                cid: Some("bafyreireply".to_owned()),
+                author_did: FAYE.to_owned(),
+                kind: crate::store::NotificationKind::Reply,
+                reason_subject: root_uri.to_owned(),
+                record_json: Some(b"{not-valid-json".to_vec()),
+                indexed_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                boundaries: vec!["bebop".to_owned()],
+            },
+            &["bebop".to_owned()],
+        );
+        assert!(matches!(bad_view, Err(FeedServiceError::InvalidProjection)));
     }
 }

@@ -236,6 +236,39 @@ impl ControlLifecycle {
             )
     }
 
+    pub fn serve_viewer_notifications(
+        &self,
+        did: &str,
+        feeds: &FeedRegistry,
+        query: crate::feed_service::NotificationsQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let _transition = self.transition.lock().expect("lifecycle lock poisoned");
+        if !self
+            .readiness
+            .lock()
+            .expect("readiness lock poisoned")
+            .is_ready()
+        {
+            return Err(FeedServiceError::FeedNotReady);
+        }
+        let authorization = self
+            .authorizations
+            .lock()
+            .expect("authorization lock poisoned")
+            .current(did, query.now)
+            .ok_or(FeedServiceError::AuthorizationUnavailable)?;
+        let projection = self.projection.lock().expect("projection lock poisoned");
+        FeedService::with_policy(feeds, &projection, &self.interaction_policy)
+            .serve_notifications_serialized(
+                FeedViewerAuthorization {
+                    did: &authorization.did,
+                    boundaries: &authorization.boundaries,
+                    expires_at: authorization.expires_at,
+                },
+                query,
+            )
+    }
+
     pub fn serve_moderation_thread(
         &self,
         feeds: &FeedRegistry,

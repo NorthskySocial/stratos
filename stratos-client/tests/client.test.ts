@@ -399,10 +399,14 @@ describe('scopes', () => {
     expect(scopes).toContain('rpc:zone.stratos.feedgen.getBlob?aud=*')
     expect(scopes).toContain('rpc:zone.stratos.feedgen.getPosts?aud=*')
     expect(scopes).toContain('rpc:zone.stratos.feedgen.getPostThread?aud=*')
+    expect(scopes).toContain('rpc:zone.stratos.feedgen.listNotifications?aud=*')
     expect(STRATOS_SCOPES.getBlob).toBe('zone.stratos.feedgen.getBlob')
     expect(STRATOS_SCOPES.getPosts).toBe('zone.stratos.feedgen.getPosts')
     expect(STRATOS_SCOPES.getPostThread).toBe(
       'zone.stratos.feedgen.getPostThread',
+    )
+    expect(STRATOS_SCOPES.listNotifications).toBe(
+      'zone.stratos.feedgen.listNotifications',
     )
     expect(scopes).not.toContain('transition:generic')
     expect(scopes).not.toContain('transition:chat.bsky')

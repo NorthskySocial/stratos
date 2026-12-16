@@ -2,6 +2,103 @@ use super::*;
 
 pub const MAX_GET_POSTS_URIS: usize = 25;
 
+const NOTIFICATIONS_WITH_LIKES_SQL: &str = "
+    WITH notifications AS (
+      SELECT reply.uri AS uri,
+             reply.cid AS cid,
+             reply.author_did AS author_did,
+             'reply' AS reason,
+             subject.uri AS reason_subject,
+             reply.record_json AS record_json,
+             reply.indexed_at AS indexed_at,
+             COALESCE(
+               (SELECT json_group_array(rb.boundary)
+                FROM post_boundary rb
+                WHERE rb.uri = reply.uri
+                  AND rb.boundary IN (SELECT value FROM json_each(?2))),
+               '[]'
+             ) AS boundaries_json
+      FROM post subject
+      JOIN post reply ON reply.reply_parent_uri = subject.uri
+      WHERE subject.author_did = ?1
+        AND subject.retained_at > ?3
+        AND reply.reply_parent_uri IS NOT NULL
+        AND reply.author_did != ?1
+        AND reply.retained_at > ?3
+        AND EXISTS (
+          SELECT 1
+          FROM post_boundary rb
+          JOIN post_boundary sb ON sb.boundary = rb.boundary
+          WHERE rb.uri = reply.uri
+            AND sb.uri = subject.uri
+            AND rb.boundary IN (SELECT value FROM json_each(?2))
+        )
+      UNION ALL
+      SELECT i.uri AS uri,
+             NULL AS cid,
+             i.actor_did AS author_did,
+             'like' AS reason,
+             subject.uri AS reason_subject,
+             NULL AS record_json,
+             i.indexed_at AS indexed_at,
+             json_array(i.boundary) AS boundaries_json
+      FROM post subject
+      JOIN interaction i ON i.subject_uri = subject.uri
+      WHERE subject.author_did = ?1
+        AND subject.retained_at > ?3
+        AND i.kind = 'like'
+        AND i.actor_did != ?1
+        AND i.retained_at > ?3
+        AND i.boundary IN (SELECT value FROM json_each(?2))
+        AND EXISTS (
+          SELECT 1 FROM post_boundary sb
+          WHERE sb.uri = subject.uri AND sb.boundary = i.boundary
+        )
+    )
+    SELECT uri, cid, author_did, reason, reason_subject, record_json, indexed_at, boundaries_json
+    FROM notifications
+    WHERE (?4 IS NULL OR indexed_at < ?4 OR (indexed_at = ?4 AND uri > ?5))
+    ORDER BY indexed_at DESC, uri ASC
+    LIMIT ?6";
+
+const NOTIFICATIONS_REPLIES_ONLY_SQL: &str = "
+    WITH notifications AS (
+      SELECT reply.uri AS uri,
+             reply.cid AS cid,
+             reply.author_did AS author_did,
+             'reply' AS reason,
+             subject.uri AS reason_subject,
+             reply.record_json AS record_json,
+             reply.indexed_at AS indexed_at,
+             COALESCE(
+               (SELECT json_group_array(rb.boundary)
+                FROM post_boundary rb
+                WHERE rb.uri = reply.uri
+                  AND rb.boundary IN (SELECT value FROM json_each(?2))),
+               '[]'
+             ) AS boundaries_json
+      FROM post subject
+      JOIN post reply ON reply.reply_parent_uri = subject.uri
+      WHERE subject.author_did = ?1
+        AND subject.retained_at > ?3
+        AND reply.reply_parent_uri IS NOT NULL
+        AND reply.author_did != ?1
+        AND reply.retained_at > ?3
+        AND EXISTS (
+          SELECT 1
+          FROM post_boundary rb
+          JOIN post_boundary sb ON sb.boundary = rb.boundary
+          WHERE rb.uri = reply.uri
+            AND sb.uri = subject.uri
+            AND rb.boundary IN (SELECT value FROM json_each(?2))
+        )
+    )
+    SELECT uri, cid, author_did, reason, reason_subject, record_json, indexed_at, boundaries_json
+    FROM notifications
+    WHERE (?4 IS NULL OR indexed_at < ?4 OR (indexed_at = ?4 AND uri > ?5))
+    ORDER BY indexed_at DESC, uri ASC
+    LIMIT ?6";
+
 impl EncryptedStore {
     pub fn list_posts_by_boundary(
         &self,
@@ -444,6 +541,82 @@ impl EncryptedStore {
             children_by_parent,
             summaries,
         }))
+    }
+
+    pub fn list_notifications(
+        &self,
+        viewer: &str,
+        allowed_boundaries: &[String],
+        kinds: NotificationKinds,
+        cursor: Option<&crate::cursor::FeedCursor>,
+        limit: u16,
+        as_of: &str,
+    ) -> Result<NotificationPage, StoreError> {
+        if !is_utc_timestamp(as_of) {
+            return Err(StoreError::InvalidProjectionMutation);
+        }
+        let limit = i64::from(limit.clamp(1, crate::cursor::MAX_FEED_LIMIT));
+        if allowed_boundaries.is_empty() {
+            return Ok(NotificationPage {
+                notifications: Vec::new(),
+                cursor: None,
+            });
+        }
+        let boundaries_json = serde_json::to_string(allowed_boundaries)
+            .map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let sql = match kinds {
+            NotificationKinds::RepliesAndLikes => NOTIFICATIONS_WITH_LIKES_SQL,
+            NotificationKinds::RepliesOnly => NOTIFICATIONS_REPLIES_ONLY_SQL,
+        };
+        let mut statement = self.connection.prepare(sql).map_err(StoreError::Open)?;
+        let cursor_sort_at = cursor.map(|cursor| cursor.sort_at.as_str());
+        let cursor_uri = cursor.map(|cursor| cursor.uri.as_str());
+        let notifications = statement
+            .query_map(
+                params![
+                    viewer,
+                    boundaries_json,
+                    as_of,
+                    cursor_sort_at,
+                    cursor_uri,
+                    limit,
+                ],
+                |row| {
+                    let kind = match row.get::<_, String>(3)?.as_str() {
+                        "reply" => NotificationKind::Reply,
+                        "like" => NotificationKind::Like,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    };
+                    Ok(StoredNotification {
+                        uri: row.get(0)?,
+                        cid: row.get(1)?,
+                        author_did: row.get(2)?,
+                        kind,
+                        reason_subject: row.get(4)?,
+                        record_json: row.get(5)?,
+                        indexed_at: row.get(6)?,
+                        boundaries: serde_json::from_str(&row.get::<_, String>(7)?)
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    })
+                },
+            )
+            .map_err(StoreError::Open)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::Open)?;
+        let next_cursor = if notifications.len() == limit as usize {
+            notifications
+                .last()
+                .map(|notification| crate::cursor::FeedCursor {
+                    sort_at: notification.indexed_at.clone(),
+                    uri: notification.uri.clone(),
+                })
+        } else {
+            None
+        };
+        Ok(NotificationPage {
+            notifications,
+            cursor: next_cursor,
+        })
     }
 
     pub fn blob_post(&self, uri: &str, as_of: &str) -> Result<Option<BlobPost>, StoreError> {
@@ -1747,5 +1920,844 @@ mod tests {
         // Chunked >100 summaries loaded reply_count for both root and parent_0.
         assert_eq!(fanout.summaries[root].reply_count, 55);
         assert_eq!(fanout.summaries[parent_0].reply_count, 50);
+    }
+
+    #[test]
+    fn list_notifications_merges_mixed_custody_replies_and_likes_with_dedup_privacy_and_policy() {
+        let mut store = open_store();
+        let authority = "did:web:stratos.example.test";
+        let bebop = "did:web:stratos.example.test/bebop";
+        let reddragon = "did:web:stratos.example.test/reddragon";
+        let bebop_space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+
+        let spike_root = "at://did:plc:spikespiegel/zone.stratos.feed.post/swordfish";
+        let jet_parent =
+            format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/hammerhead");
+        let spike_second = "at://did:plc:spikespiegel/zone.stratos.feed.post/redtail";
+
+        // Spike's posts (viewer = did:plc:spikespiegel), plus Spike's self-reply & self-like (must be excluded).
+        let self_reply = "at://did:plc:spikespiegel/zone.stratos.feed.post/self-reply";
+        let self_like = "at://did:plc:spikespiegel/app.bsky.feed.like/self-like";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: authority.to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: spike_root.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike1".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"Swordfish"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned(), reddragon.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: spike_second.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike2".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"Red Tail"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: self_reply.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyself".to_owned(),
+                        sort_at: MIDDLE.to_owned(),
+                        indexed_at: "1998-04-03T00:10:00.000Z".to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply("Self", spike_root, spike_root),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![ProjectionInteraction {
+                        uri: self_like.to_owned(),
+                        actor_did: "did:plc:spikespiegel".to_owned(),
+                        kind: InteractionKind::Like,
+                        subject_uri: spike_root.to_owned(),
+                        boundary: bebop.to_owned(),
+                        indexed_at: "1998-04-03T00:11:00.000Z".to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    }],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        // Faye (stratos custody):
+        // - reply sharing 2 boundaries (bebop + reddragon): must emit ONCE!
+        // - like on spike_root (with tie-breaking timestamp equal to space reply)
+        // - repost on spike_root (must be excluded)
+        // - expired like (retained_at <= READ_AT, must be excluded)
+        let faye_reply = "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-1";
+        let faye_like = "at://did:plc:fayevalentine/app.bsky.feed.like/like-1";
+        let faye_repost = "at://did:plc:fayevalentine/app.bsky.feed.repost/repost-1";
+        let faye_expired_like = "at://did:plc:fayevalentine/app.bsky.feed.like/like-expired";
+        let tie_ts = "1998-04-03T00:05:00.000Z";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: authority.to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: faye_reply.to_owned(),
+                    author_did: "did:plc:fayevalentine".to_owned(),
+                    cid: "bafyfaye1".to_owned(),
+                    sort_at: "1998-04-03T00:08:00.000Z".to_owned(),
+                    indexed_at: "1998-04-03T00:08:00.000Z".to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply(
+                        "See you space cowboy",
+                        spike_root,
+                        spike_root,
+                    ),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned(), reddragon.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![
+                        ProjectionInteraction {
+                            uri: faye_like.to_owned(),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind: InteractionKind::Like,
+                            subject_uri: spike_root.to_owned(),
+                            boundary: bebop.to_owned(),
+                            indexed_at: tie_ts.to_owned(),
+                            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        },
+                        ProjectionInteraction {
+                            uri: faye_repost.to_owned(),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind: InteractionKind::Repost,
+                            subject_uri: spike_root.to_owned(),
+                            boundary: bebop.to_owned(),
+                            indexed_at: "1998-04-03T00:09:00.000Z".to_owned(),
+                            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        },
+                        ProjectionInteraction {
+                            uri: faye_expired_like.to_owned(),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind: InteractionKind::Like,
+                            subject_uri: spike_root.to_owned(),
+                            boundary: bebop.to_owned(),
+                            indexed_at: "1998-04-03T00:12:00.000Z".to_owned(),
+                            retained_at: "1998-04-03T00:00:00.000Z".to_owned(),
+                        },
+                    ],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        // Jet (PDS space custody): post + reply to spike_second at tie_ts + space like on spike_root.
+        let target = space_target(&mut store, bebop, bebop_space, "did:plc:jetblack");
+        let mut state = crate::space_set_hash::SetHashState::empty();
+        let jet_post_rec = space_record(
+            "hammerhead",
+            serde_json::json!({ "$type": "zone.stratos.feed.post", "text": "Hammerhead", "createdAt": OLDEST }),
+            &mut state,
+        );
+        let jet_reply_rec = space_record(
+            "space-reply",
+            serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Bell peppers and beef",
+                "createdAt": tie_ts,
+                "reply": {
+                    "parent": { "uri": spike_second, "cid": "bafyspike2" },
+                    "root": { "uri": spike_second, "cid": "bafyspike2" }
+                }
+            }),
+            &mut state,
+        );
+        let like_value = serde_json::json!({
+            "$type": "app.bsky.feed.like",
+            "subject": { "uri": spike_root, "cid": "bafyspike1" },
+            "createdAt": "1998-04-03T00:04:00.000Z"
+        });
+        let like_path =
+            crate::space_set_hash::RecordPath::parse("app.bsky.feed.like", "jet-like").unwrap();
+        let like_bytes = crate::space_record::encode_record(&like_value).unwrap();
+        let like_cid = crate::space_record::record_cid(&like_bytes);
+        state.add(&crate::space_set_hash::set_hash_element(
+            &like_path, &like_cid,
+        ));
+        let jet_like_rec = crate::store::VerifiedSpaceRecord {
+            path: like_path,
+            cid: like_cid,
+            value: Some(like_value),
+        };
+        let space_records = vec![jet_like_rec, jet_post_rec, jet_reply_rec];
+        let commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:jetblack",
+            bebop_space,
+            "3jzfcijpj2z2b",
+            state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &target,
+                &commit,
+                &space_records,
+                "2098-05-03T00:00:00.000Z",
+                tie_ts,
+            )
+            .unwrap();
+        let jet_reply_uri =
+            format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/space-reply");
+        let jet_like_uri = format!("{bebop_space}/did:plc:jetblack/app.bsky.feed.like/jet-like");
+        let _ = jet_parent;
+
+        // Vicious (in reddragon ONLY, not bebop): replies & likes Spike's post.
+        let vicious_reply = "at://did:plc:vicious/zone.stratos.feed.post/reddragon-reply";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: authority.to_owned(),
+                actor_did: "did:plc:vicious".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: vicious_reply.to_owned(),
+                    author_did: "did:plc:vicious".to_owned(),
+                    cid: "bafyvicious1".to_owned(),
+                    sort_at: "1998-04-03T00:07:00.000Z".to_owned(),
+                    indexed_at: "1998-04-03T00:07:00.000Z".to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("Syndicate", spike_root, spike_root),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![reddragon.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        // Querying with BOTH bebop & reddragon: faye_reply emitted ONCE (dedup across 2 boundaries), plus vicious_reply, faye_like, jet_like, jet_reply.
+        // Note tie_ts ordering: "at://..." < "at:space/.../app.bsky..." < "at:space/.../zone.stratos..." (`uri ASC`).
+        let all = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned(), reddragon.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                10,
+                READ_AT,
+            )
+            .unwrap();
+        let all_uris: Vec<&str> = all.notifications.iter().map(|n| n.uri.as_str()).collect();
+        assert_eq!(
+            all_uris,
+            vec![
+                faye_reply,
+                vicious_reply,
+                faye_like,
+                jet_like_uri.as_str(),
+                jet_reply_uri.as_str(),
+            ]
+        );
+        assert_eq!(
+            all.notifications[0].boundaries,
+            vec![bebop.to_owned(), reddragon.to_owned()]
+        );
+        assert_eq!(all.notifications[0].kind, NotificationKind::Reply);
+        assert!(all.notifications[0].cid.is_some());
+        assert!(all.notifications[0].record_json.is_some());
+        assert_eq!(all.notifications[2].kind, NotificationKind::Like);
+        assert_eq!(all.notifications[2].cid, None);
+        assert_eq!(all.notifications[2].record_json, None);
+
+        // Viewer in bebop ONLY cannot see Vicious's reddragon-only reply.
+        let page1 = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                3,
+                READ_AT,
+            )
+            .unwrap();
+        assert_eq!(
+            page1
+                .notifications
+                .iter()
+                .map(|n| n.uri.as_str())
+                .collect::<Vec<_>>(),
+            vec![faye_reply, faye_like, jet_like_uri.as_str()]
+        );
+        let cursor = page1.cursor.expect("page 1 cursor");
+        let page2 = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                Some(&cursor),
+                3,
+                READ_AT,
+            )
+            .unwrap();
+        assert_eq!(
+            page2
+                .notifications
+                .iter()
+                .map(|n| n.uri.as_str())
+                .collect::<Vec<_>>(),
+            vec![jet_reply_uri.as_str()]
+        );
+        assert!(page2.cursor.is_none());
+
+        // RepliesOnly omits all likes (both stratos and space).
+        let replies_only = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesOnly,
+                None,
+                10,
+                READ_AT,
+            )
+            .unwrap();
+        assert_eq!(
+            replies_only
+                .notifications
+                .iter()
+                .map(|n| n.uri.as_str())
+                .collect::<Vec<_>>(),
+            vec![faye_reply, jet_reply_uri.as_str()]
+        );
+
+        // Takedown removes Faye's post immediately.
+        store
+            .apply_label_page(
+                authority,
+                &crate::moderation_label::LabelPage {
+                    cursor: 1,
+                    labels: vec![crate::moderation_label::ModerationLabel {
+                        seq: 1,
+                        subject: crate::moderation_label::LabelSubject::Record {
+                            uri: faye_reply.to_owned(),
+                            author_did: "did:plc:fayevalentine".to_owned(),
+                        },
+                        neg: false,
+                    }],
+                    skipped_subjects: 0,
+                },
+                NEWEST,
+            )
+            .unwrap();
+        let after_takedown = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                10,
+                READ_AT,
+            )
+            .unwrap();
+        assert!(
+            !after_takedown
+                .notifications
+                .iter()
+                .any(|n| n.uri == faye_reply)
+        );
+    }
+
+    #[test]
+    fn list_notifications_query_plans_use_indexes_without_full_table_scans() {
+        let store = open_store();
+        let boundaries_json = r#"["did:web:stratos.example.test/bebop"]"#;
+        let sql_with_likes = format!("EXPLAIN QUERY PLAN {NOTIFICATIONS_WITH_LIKES_SQL}");
+        let mut stmt = store.connection.prepare(&sql_with_likes).unwrap();
+        let details_likes: Vec<String> = stmt
+            .query_map(
+                params![
+                    "did:plc:spikespiegel",
+                    boundaries_json,
+                    READ_AT,
+                    None::<&str>,
+                    None::<&str>,
+                    50i64
+                ],
+                |row| row.get::<_, String>(3),
+            )
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let joined_likes = details_likes.join("\n");
+        assert!(
+            !joined_likes.contains("SCAN post")
+                && !joined_likes.contains("SCAN reply")
+                && !joined_likes.contains("SCAN interaction"),
+            "unexpected full table scan in WITH_LIKES plan:\n{joined_likes}"
+        );
+        assert!(
+            joined_likes.contains("post_author_uri_idx"),
+            "missing post_author_uri_idx in plan:\n{joined_likes}"
+        );
+        assert!(
+            joined_likes.contains("post_reply_parent_idx"),
+            "missing post_reply_parent_idx in plan:\n{joined_likes}"
+        );
+        assert!(
+            joined_likes.contains("interaction_count_idx")
+                || joined_likes.contains("interaction_subject_idx"),
+            "missing interaction index in plan:\n{joined_likes}"
+        );
+
+        let sql_replies_only = format!("EXPLAIN QUERY PLAN {NOTIFICATIONS_REPLIES_ONLY_SQL}");
+        let mut stmt = store.connection.prepare(&sql_replies_only).unwrap();
+        let details_replies: Vec<String> = stmt
+            .query_map(
+                params![
+                    "did:plc:spikespiegel",
+                    boundaries_json,
+                    READ_AT,
+                    None::<&str>,
+                    None::<&str>,
+                    50i64
+                ],
+                |row| row.get::<_, String>(3),
+            )
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let joined_replies = details_replies.join("\n");
+        assert!(
+            !joined_replies.contains("SCAN post") && !joined_replies.contains("SCAN reply"),
+            "unexpected full table scan in REPLIES_ONLY plan:\n{joined_replies}"
+        );
+        assert!(
+            joined_replies.contains("post_author_uri_idx")
+                && joined_replies.contains("post_reply_parent_idx"),
+            "missing expected reply indexes in plan:\n{joined_replies}"
+        );
+    }
+
+    #[test]
+    fn mixed_custody_isolation_blocks_forged_cross_boundary_and_departed_member_and_retention_boundary()
+     {
+        let mut store = open_store();
+        let authority = "did:web:stratos.example.test";
+        let bebop = "did:web:stratos.example.test/bebop";
+        let reddragon = "did:web:stratos.example.test/reddragon";
+        let bebop_space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+        let reddragon_space =
+            "at:space/did:web:stratos.example.test/zone.stratos.space.feed/reddragon";
+
+        let spike_bebop_post = "at://did:plc:spikespiegel/zone.stratos.feed.post/swordfish";
+        let exact_expiry_post = "at://did:plc:spikespiegel/zone.stratos.feed.post/exact-expiry";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: authority.to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: spike_bebop_post.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike1".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"Swordfish"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: exact_expiry_post.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike2".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: READ_AT.to_owned(),
+                        record_json: br#"{"text":"Exact boundary"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        // Adversarial PDS-custody reply in reddragon claiming both a forged body `boundary`
+        // for bebop AND `reply.parent.uri` / `reply.root.uri` pointing at Spike's bebop-only post.
+        let vicious_target =
+            space_target(&mut store, reddragon, reddragon_space, "did:plc:vicious");
+        let mut vicious_state = crate::space_set_hash::SetHashState::empty();
+        let vicious_reply_rec = space_record(
+            "forged-boundary-reply",
+            serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Syndicate intrusion",
+                "createdAt": MIDDLE,
+                "boundary": [bebop],
+                "reply": {
+                    "parent": { "uri": spike_bebop_post, "cid": "bafyspike1" },
+                    "root": { "uri": spike_bebop_post, "cid": "bafyspike1" }
+                }
+            }),
+            &mut vicious_state,
+        );
+        let vicious_commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:vicious",
+            reddragon_space,
+            "3jzfcijpj2z2a",
+            vicious_state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &vicious_target,
+                &vicious_commit,
+                &[vicious_reply_rec],
+                "2098-05-03T00:00:00.000Z",
+                MIDDLE,
+            )
+            .unwrap();
+        let vicious_reply_uri = format!(
+            "{reddragon_space}/did:plc:vicious/zone.stratos.feed.post/forged-boundary-reply"
+        );
+
+        // Authorized PDS-custody reply and like by Jet in bebop, plus an exact-expiry stratos reply.
+        let jet_target = space_target(&mut store, bebop, bebop_space, "did:plc:jetblack");
+        let mut jet_state = crate::space_set_hash::SetHashState::empty();
+        let jet_reply_rec = space_record(
+            "bebop-reply",
+            serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Ganymede",
+                "createdAt": MIDDLE,
+                "reply": {
+                    "parent": { "uri": spike_bebop_post, "cid": "bafyspike1" },
+                    "root": { "uri": spike_bebop_post, "cid": "bafyspike1" }
+                }
+            }),
+            &mut jet_state,
+        );
+        let jet_commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:jetblack",
+            bebop_space,
+            "3jzfcijpj2z2b",
+            jet_state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &jet_target,
+                &jet_commit,
+                &[jet_reply_rec],
+                "2098-05-03T00:00:00.000Z",
+                MIDDLE,
+            )
+            .unwrap();
+        let jet_reply_uri =
+            format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/bebop-reply");
+
+        // Reply with retained_at == READ_AT pointing at spike_bebop_post, and reply pointing at exact_expiry_post.
+        let faye_expired_reply =
+            "at://did:plc:fayevalentine/zone.stratos.feed.post/exact-exp-reply";
+        let faye_reply_to_expired =
+            "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-to-expired";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: authority.to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: faye_expired_reply.to_owned(),
+                        author_did: "did:plc:fayevalentine".to_owned(),
+                        cid: "bafyfaye1".to_owned(),
+                        sort_at: NEWEST.to_owned(),
+                        indexed_at: NEWEST.to_owned(),
+                        retained_at: READ_AT.to_owned(),
+                        record_json: post_record_with_reply(
+                            "Expired at read_at",
+                            spike_bebop_post,
+                            spike_bebop_post,
+                        ),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: faye_reply_to_expired.to_owned(),
+                        author_did: "did:plc:fayevalentine".to_owned(),
+                        cid: "bafyfaye2".to_owned(),
+                        sort_at: NEWEST.to_owned(),
+                        indexed_at: NEWEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply(
+                            "Reply to expired subject",
+                            exact_expiry_post,
+                            exact_expiry_post,
+                        ),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        // In bebop: only Jet's reply counts (not Vicious's reddragon post, not Faye's retained_at == READ_AT post).
+        assert_eq!(
+            store
+                .reply_counts(bebop, &[spike_bebop_post.to_owned()], READ_AT)
+                .unwrap()
+                .get(spike_bebop_post),
+            Some(&1)
+        );
+        assert_eq!(
+            store
+                .reply_counts_for_boundaries(
+                    &[bebop.to_owned()],
+                    &[spike_bebop_post.to_owned()],
+                    READ_AT
+                )
+                .unwrap()
+                .get(spike_bebop_post),
+            Some(&1)
+        );
+        // exact_expiry_post (retained_at == READ_AT) is excluded from get_posts_by_uris and load_thread.
+        assert!(
+            store
+                .get_posts_by_uris(
+                    &[exact_expiry_post.to_owned()],
+                    &[bebop.to_owned()],
+                    READ_AT
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .load_thread(exact_expiry_post, &[bebop.to_owned()], None, 6, 80, READ_AT)
+                .unwrap()
+                .is_none()
+        );
+
+        // Thread on spike_bebop_post in bebop sees only Jet's reply.
+        let bebop_thread = store
+            .load_thread(spike_bebop_post, &[bebop.to_owned()], None, 6, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        let child_uris: Vec<&str> = bebop_thread.children_by_parent[spike_bebop_post]
+            .iter()
+            .map(|p| p.uri.as_str())
+            .collect();
+        assert_eq!(child_uris, vec![jet_reply_uri.as_str()]);
+
+        // Thread on Vicious's reddragon post under reddragon treats Spike's bebop parent as NotFound
+        // and keeps boundaries strictly [reddragon] despite forged body claim.
+        let vicious_thread = store
+            .load_thread(
+                &vicious_reply_uri,
+                &[reddragon.to_owned()],
+                None,
+                6,
+                80,
+                READ_AT,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(vicious_thread.focal.boundaries, vec![reddragon.to_owned()]);
+        assert_eq!(
+            vicious_thread.ancestors,
+            vec![ThreadAncestor::NotFound(spike_bebop_post.to_owned())]
+        );
+
+        // Even when Spike queries notifications across BOTH bebop and reddragon,
+        // Vicious's reddragon reply to Spike's bebop-only post MUST NOT leak,
+        // and neither retained_at == READ_AT row appears.
+        let notifs = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned(), reddragon.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                20,
+                READ_AT,
+            )
+            .unwrap();
+        let notif_uris: Vec<&str> = notifs
+            .notifications
+            .iter()
+            .map(|n| n.uri.as_str())
+            .collect();
+        assert_eq!(notif_uris, vec![jet_reply_uri.as_str()]);
+
+        // Removing Jet from bebop PDS membership purges Jet's reply from counts, threads, and notifications.
+        store
+            .replace_pds_space_members(bebop, Vec::new(), NEWEST)
+            .unwrap();
+        assert!(
+            store
+                .reply_counts(bebop, &[spike_bebop_post.to_owned()], READ_AT)
+                .unwrap()
+                .is_empty()
+        );
+        let thread_after_removal = store
+            .load_thread(spike_bebop_post, &[bebop.to_owned()], None, 6, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert!(thread_after_removal.children_by_parent.is_empty());
+        let notifs_after_removal = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned(), reddragon.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                20,
+                READ_AT,
+            )
+            .unwrap();
+        assert!(notifs_after_removal.notifications.is_empty());
+    }
+
+    #[test]
+    fn load_thread_handles_three_node_and_lollipop_cycles_and_ancestor_plus_fanout_budget() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+
+        // 3-node cycle X -> Y -> Z -> X, plus lollipop W -> Y.
+        let uri_x = "at://did:plc:spikespiegel/zone.stratos.feed.post/cyc-x";
+        let uri_y = "at://did:plc:spikespiegel/zone.stratos.feed.post/cyc-y";
+        let uri_z = "at://did:plc:spikespiegel/zone.stratos.feed.post/cyc-z";
+        let uri_w = "at://did:plc:spikespiegel/zone.stratos.feed.post/lolli-w";
+
+        let make = |uri: &str, sort_at: &str, parent: Option<&str>| ProjectionPost {
+            uri: uri.to_owned(),
+            author_did: "did:plc:spikespiegel".to_owned(),
+            cid: "bafycyc".to_owned(),
+            sort_at: sort_at.to_owned(),
+            indexed_at: sort_at.to_owned(),
+            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+            record_json: match parent {
+                Some(p) => post_record_with_reply("cycle", p, uri_z),
+                None => br#"{"text":"root"}"#.to_vec(),
+            },
+            blob_refs_json: b"[]".to_vec(),
+            boundaries: vec![bebop.to_owned()],
+        };
+
+        let mut upserts = vec![
+            make(uri_x, "1998-04-03T00:00:01.000Z", Some(uri_y)),
+            make(uri_y, "1998-04-03T00:00:02.000Z", Some(uri_z)),
+            make(uri_z, "1998-04-03T00:00:03.000Z", Some(uri_x)),
+            make(uri_w, "1998-04-03T00:00:04.000Z", Some(uri_y)),
+        ];
+
+        // 80 ancestors above focal + wide fanout beneath focal -> caps at MAX_THREAD_TOTAL_POSTS (250).
+        for idx in 0..=80 {
+            let uri = format!("at://did:plc:spikespiegel/zone.stratos.feed.post/anc-{idx:02}");
+            let parent = (idx > 0).then(|| {
+                format!(
+                    "at://did:plc:spikespiegel/zone.stratos.feed.post/anc-{:02}",
+                    idx - 1
+                )
+            });
+            upserts.push(make(
+                &uri,
+                &format!("1998-04-03T01:{:02}:{:02}.000Z", idx / 60, idx % 60),
+                parent.as_deref(),
+            ));
+        }
+        let focal_anc = "at://did:plc:spikespiegel/zone.stratos.feed.post/anc-80";
+        for i in 0..50 {
+            let l1 = format!("at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-{i:02}");
+            upserts.push(make(
+                &l1,
+                &format!("1998-04-03T02:00:{i:02}.000Z"),
+                Some(focal_anc),
+            ));
+        }
+        for p_idx in 0..4 {
+            let parent_l1 =
+                format!("at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-{p_idx:02}");
+            for i in 0..50 {
+                let l2 = format!(
+                    "at://did:plc:spikespiegel/zone.stratos.feed.post/wide2-{p_idx}-{i:02}"
+                );
+                upserts.push(make(
+                    &l2,
+                    &format!("1998-04-03T02:0{p_idx}:{i:02}.000Z"),
+                    Some(&parent_l1),
+                ));
+            }
+        }
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts,
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let lollipop = store
+            .load_thread(uri_w, &[bebop.to_owned()], None, 10, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        let anc_uris: Vec<&str> = lollipop
+            .ancestors
+            .iter()
+            .map(|a| match a {
+                ThreadAncestor::Post(p) => p.uri.as_str(),
+                ThreadAncestor::NotFound(u) => u.as_str(),
+            })
+            .collect();
+        assert_eq!(anc_uris, vec![uri_y, uri_z, uri_x]);
+
+        let y_thread = store
+            .load_thread(uri_y, &[bebop.to_owned()], None, 10, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        // Ancestors of Y: [Z, X]; children of Y: W only (X is already visited as an ancestor!).
+        assert_eq!(y_thread.ancestors.len(), 2);
+        let y_children: Vec<&str> = y_thread.children_by_parent[uri_y]
+            .iter()
+            .map(|p| p.uri.as_str())
+            .collect();
+        assert_eq!(y_children, vec![uri_w]);
+
+        let budgeted = store
+            .load_thread(focal_anc, &[bebop.to_owned()], None, 10, 80, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(budgeted.ancestors.len(), 80);
+        let descendants: usize = budgeted.children_by_parent.values().map(Vec::len).sum();
+        assert_eq!(1 + 80 + descendants, MAX_THREAD_TOTAL_POSTS);
+        assert_eq!(budgeted.summaries.len(), 85);
+        assert_eq!(budgeted.summaries[focal_anc].reply_count, 50);
+        assert_eq!(
+            budgeted.summaries["at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-00"]
+                .reply_count,
+            50
+        );
+        assert_eq!(
+            budgeted.summaries["at://did:plc:spikespiegel/zone.stratos.feed.post/wide1-03"]
+                .reply_count,
+            50
+        );
     }
 }
