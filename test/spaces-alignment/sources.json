@@ -1,28 +1,16 @@
 {
   "atmosphereInABox": {
+    "version": "1.0.0",
     "url": "https://tangled.org/kandake.africa/atmosphereinabox",
-    "revision": "96c71bd3c9c1cfe3f761a3ed37327d3bc42b892c",
-    "sha256": {
-      "deno.json": "ec705f2ff10e659cb87edbd1b0ac4e9f9bf2feb2375bd2296e1b969c87cc8862",
-      "deno.lock": "4381041f8eb59d531ac149b18417a390568f6bbbaa4f9db56768d30cf6486253"
+    "revision": "e3b32aab6b177b9c6727ba42c9304397a800add4",
+    "releaseUrl": "https://github.com/Ashex/atmosphereinabox/releases/download/v1.0.0",
+    "assets": {
+      "aiab_v1.0.0_linux_amd64.tar.gz": "505426b90da90d1d09c6752d86afd2cd545f033000069052d04a4ace98f644a6",
+      "aiab_v1.0.0_linux_arm64.tar.gz": "35c96ab448261ac88b28a7eb6ca7e2b09fcf23467c2262ff70de9acb29ee20fa",
+      "aiab_v1.0.0_darwin_amd64.tar.gz": "7cff9987616c1299e707ef46abf88264659725326a71648d850291ad9ed7bc56",
+      "aiab_v1.0.0_darwin_arm64.tar.gz": "bdd390e7d0081258652c48867a96190522f60cfc5954fec58f28f34d23f3a8cb"
     },
-    "archivePaths": [
-      ".dockerignore",
-      "AGENTS.md",
-      "Dockerfile",
-      "README.md",
-      "USAGE.md",
-      "deno.json",
-      "deno.lock",
-      "package.json",
-      "package-lock.json",
-      "bin",
-      "lib",
-      "runtime",
-      "compose",
-      "stacks",
-      "examples"
-    ]
+    "pdsImage": "ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93"
   },
   "octoberSpacesPds": {
     "url": "https://github.com/bluesky-social/atproto.git",

@@ -14,8 +14,8 @@ const domain = process.env.SANDBOX_DOMAIN
 assert.equal(domain, 'atmosbox.test')
 const authorityDid = `did:web:stratos-e2e.${domain}`
 const authorityUrl = 'https://stratos-e2e.atmosbox.internal'
-const spacesPdsUrl = `https://pds-space1.${domain}`
-const ordinaryPdsUrl = `https://pds1.${domain}`
+const spacesPdsUrl = `https://pds1.${domain}`
+const ordinaryPdsUrl = `https://pds-ordinary-e2e.${domain}`
 
 async function session(url, identifier, password) {
   const response = await fetch(`${url}/xrpc/com.atproto.server.createSession`, {
@@ -47,22 +47,18 @@ async function main() {
   const authorityRepos = (await reposResponse.json()).repos
   assert.ok(Array.isArray(authorityRepos))
 
-  const ordinary = JSON.parse(
-    await readFile('/sandbox-state/accounts.json', 'utf8'),
-  ).accounts[`user1.pds1.${domain}`]
-  assert.ok(ordinary?.did && ordinary?.password)
-  const spacesPassword = (
+  const password = (
     await readFile('/run/sandbox-secrets/browser-password', 'utf8')
   ).trim()
   const spacesSession = await session(
     spacesPdsUrl,
-    `motoko.pds-space1.${domain}`,
-    spacesPassword,
+    `motoko.pds1.${domain}`,
+    password,
   )
   const ordinarySession = await session(
     ordinaryPdsUrl,
-    `user1.pds1.${domain}`,
-    ordinary.password,
+    `user1.pds-ordinary-e2e.${domain}`,
+    password,
   )
 
   const [pdsEnrollment, stratosEnrollment] = await Promise.all([

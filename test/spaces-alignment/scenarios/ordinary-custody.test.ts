@@ -202,11 +202,14 @@ describe('ordinary-custody driver', () => {
       'pdsCreatePath',
       'writeSpaceBlobFixture',
       'assertPdsGrantedSpaceScope',
+      'pds1',
       'pds-space1',
     ])
       expect(journey).not.toContain(spacesStep)
-    expect(functionBody('ordinaryAccount')).toContain('.pds1.')
-    expect(functionBody('unjoinedOrdinaryAccount')).toContain('.pds1.')
+    expect(functionBody('ordinaryAccount')).toContain('.pds-ordinary-e2e.')
+    expect(functionBody('unjoinedOrdinaryAccount')).toContain(
+      '.pds-ordinary-e2e.',
+    )
   })
 
   it('selects the journey by suite id and refuses an unknown one', () => {

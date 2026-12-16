@@ -74,7 +74,7 @@ not upload sandbox state, Compose files, browser traces, logs, or account data.
 The runner performs its own project-scoped cleanup. The job has a 60-minute
 budget; do not extend it by weakening assertions or skipping the real sandbox.
 
-The report directory must not exist. The runner exports the pinned AiaB source and the exact candidate into a unique private directory. It overlays only reviewed templates from this checkout, creates one ordinary PDS with two synthetic users, builds the reference PDS from source only for a suite that needs it (see Reference PDS suites), runs the selected suite, and removes its unique Compose project and volumes. It never modifies the supplied AiaB checkout. The output `receipt.json` contains source pins, image ID, evidence mode, review references when present, commands, and assertion counts. Archive files and image metadata stay private with the report.
+The report directory must not exist. The runner resolves the pinned `aiab` `v1.0.0` binary (via `--aiab-bin`, `PATH`, or verified release download cached in `--sandbox-dir`), initializes a disposable workspace via `aiab init .`, exports the exact candidate into a unique private directory, overlays only reviewed templates from this checkout, creates one spaces PDS (`pds1`) with two synthetic users alongside the `feedgen-e2e-pds-ordinary` non-spaces PDS, builds the reference PDS from source only for a suite that needs it (see Reference PDS suites), runs the selected suite, and removes its unique Compose project and volumes. It never modifies the supplied `--sandbox-dir`. The output `receipt.json` contains source pins, image ID, evidence mode, review references when present, commands, and assertion counts. Archive files and image metadata stay private with the report.
 Each run uses a disposable private Docker client config and clears inherited
 `COMPOSE_*` overrides. Browser and cleanup commands select the generated
 `compose.yaml` explicitly. The successful receipt records a passed cleanup.
@@ -83,11 +83,11 @@ status without copying child stderr, account passwords, or environment values.
 If cleanup fails, the gate fails and preserves the private generated Compose
 file at the recorded recovery path rather than deleting the only recovery config.
 
-The AiaB checkout must be clean at v0.7.4 (`96c71bd3c9c1cfe3f761a3ed37327d3bc42b892c`). If absent, the runner clones, fetches, and checks out that exact SHA. Repo-owned `atmosphere/` assets are installed only in the disposable export. AiaB initializes the Spaces PDS data volume before starting `pds-space1`. The runner verifies that AiaB pins it to `ghcr.io/bluesky-social/atproto:pds-spaces-alpha@sha256:7edcfdfe1c6e2638de00b1d718d8702bce321389595711aab9f8008b3e269350`, alongside ordinary `pds1`; it does not build a primary PDS. The Deno test Compose file uses the same pin. The receipt records the running containers' local image IDs after checking them against their configured images. The registry digest and local image ID are different identities. When Docker reports a rootless engine, the exported AiaB runner uses container UID 0 to read its private state. The suites that need the reference PDS build it as a separate image and the receipt records, and the runner cleans up, that image.
+The runner verifies `aiab --version` outputs `aiab version v1.0.0` (`e3b32aab6b177b9c6727ba42c9304397a800add4`), initializes a clean workspace with `aiab init .`, and installs repo-owned `atmosphere/` assets only in the disposable export. AiaB initializes and starts `pds1` pinned to `ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93` (spaces-capable), while `feedgen-ng-e2e.yaml` starts `feedgen-e2e-pds-ordinary` pinned to `ghcr.io/bluesky-social/pds:0.4.208@sha256:637083d9369dff85946fbcc12ae5fcce482322ff315d70c4b6004a0be9654bc8` (non-spaces ordinary PDS). The runner verifies both running containers' local image IDs against their configured images. The registry digest and local image ID are different identities. When `aiab up --build` runs, AiaB builds `atmosbox-runner:local` from its embedded `state/runner` template, which automatically matches the `/state` owner UID. The suites that need the reference PDS build it as a separate image and the receipt records, and the runner cleans up, that image.
 
-The integration is one generic application with native Compose build arguments. Its identity Dockerfile/script and browser Dockerfile originated at historical AiaB commit `ecf52fac4abaa681717f2ed2ce2afc2253d1a366`; the stack and browser driver incorporate the reviewed Stratos templates. The Stratos space lexicon fixture and authority definition are retained as readable assets. The reference PDS template is `templates/reference-pds.yaml` with `templates/reference-pds.definition.json`.
+The integration is one generic application with native Compose `build.args`. Its identity Dockerfile/script and browser Dockerfile originated at historical AiaB commit `ecf52fac4abaa681717f2ed2ce2afc2253d1a366` and were updated to Node 26 ESM for AiaB `v1.0.0`; the stack and browser driver incorporate the reviewed Stratos templates. The Stratos space lexicon fixture and authority definition are retained as readable assets. The reference PDS template is `templates/reference-pds.yaml` with `templates/reference-pds.definition.json`.
 
-The runner writes each AiaB phase and command to standard output. It prints bounded, sanitized output for install, create, check, the local tools-image prebuild, and up, including a failed command's stdout and stderr. Before `up`, it builds AiaB's local `runner` image because dependent Dockerfiles use it as their base image. After an `up` failure, it replays only the generated Compose build with plain progress and reports Compose status. Seed command output remains suppressed because it can contain generated account credentials. The receipt or failure artifact remains the only uploaded report and does not contain command output.
+The runner writes each AiaB phase and command to standard output. It prints bounded, sanitized output for create, check, and up, including a failed command's stdout and stderr. After an `up` failure, it replays only the generated Compose build with plain progress and reports Compose status. Seed command output remains suppressed because it can contain generated account credentials. The receipt or failure artifact remains the only uploaded report and does not contain command output.
 
 The pinned AiaB creates `atmosbox.test` for the private PLC and PDS handles.
 Its explicit application routes also serve Stratos and Clubhouse OAuth at
@@ -122,13 +122,13 @@ The sandbox declaration fixture carries `name` and `title` with the same text
 and the same collections as `lexicons-spaces/zone/stratos/space/feed.json`.
 
 `ordinary-custody` is the one suite the runner runs without the baseline before
-it (`STANDALONE_SUITE_IDS` in `rules.ts`). It signs one user of the ordinary PDS
-(`pds1`) in through the enrollment flow, posts through the service as a
+it (`STANDALONE_SUITE_IDS` in `rules.ts`). It signs one user of `feedgen-e2e-pds-ordinary`
+in through the enrollment flow, posts through the service as a
 Stratos-custody member, requires that post in the feed from the Rust feed
 generator, checks that a user of another boundary gets an empty or refused feed,
 then deletes the post and requires it gone. Its receipt says it covers ordinary
 custody only. It does not replace the baseline and shares no assertion name
-with it. The sandbox still creates the spaces PDS and Clubhouse resolves handles
+with it. The sandbox still creates `pds1` and Clubhouse resolves handles
 through it, so the stack must start, but no account, scope or record of that PDS
 is part of the journey.
 
