@@ -18,6 +18,7 @@ import type { XrpcServerInternal } from '../../api/types.js'
 import { createXrpcHandler } from '../../api/util.js'
 import { applyEnrollmentHolds } from '../enrollment/index.js'
 import { registerQueryLabelsHandler } from './query-handler.js'
+import { registerModerationReadHandlers } from './read-handler.js'
 import { toWireLabel } from './wire-label.js'
 
 export const CREATE_LABEL_METHOD = 'zone.stratos.moderation.createLabel'
@@ -74,6 +75,7 @@ export function registerModerationHandlers(
   })
 
   registerQueryLabelsHandler(xrpc, ctx)
+  registerModerationReadHandlers(xrpc, ctx)
 }
 
 async function handleCreateLabel(

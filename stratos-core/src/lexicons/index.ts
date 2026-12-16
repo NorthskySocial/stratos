@@ -43,6 +43,7 @@ import zoneStratosFeedGetTimeline from '../../../lexicons/zone/stratos/feed/getT
 import zoneStratosFeedgenDescribeFeed from '../../../lexicons/zone/stratos/feedgen/describeFeed.json' with { type: 'json' }
 import zoneStratosFeedgenGetBlob from '../../../lexicons/zone/stratos/feedgen/getBlob.json' with { type: 'json' }
 import zoneStratosFeedgenGetFeed from '../../../lexicons/zone/stratos/feedgen/getFeed.json' with { type: 'json' }
+import zoneStratosFeedgenGetModerationPostThread from '../../../lexicons/zone/stratos/feedgen/getModerationPostThread.json' with { type: 'json' }
 import zoneStratosFeedgenGetPosts from '../../../lexicons/zone/stratos/feedgen/getPosts.json' with { type: 'json' }
 import zoneStratosFeedgenGetPostThread from '../../../lexicons/zone/stratos/feedgen/getPostThread.json' with { type: 'json' }
 import zoneStratosIdentityGetKeyHistory from '../../../lexicons/zone/stratos/identity/getKeyHistory.json' with { type: 'json' }
@@ -57,6 +58,8 @@ import zoneStratosRepoApplyWrites from '../../../lexicons/zone/stratos/repo/appl
 import zoneStratosRepoUploadBlob from '../../../lexicons/zone/stratos/sync/uploadBlob.json' with { type: 'json' }
 import zoneStratosModerationCreateLabel from '../../../lexicons/zone/stratos/moderation/createLabel.json' with { type: 'json' }
 import zoneStratosModerationDefs from '../../../lexicons/zone/stratos/moderation/defs.json' with { type: 'json' }
+import zoneStratosModerationGetBlob from '../../../lexicons/zone/stratos/moderation/getBlob.json' with { type: 'json' }
+import zoneStratosModerationGetRecord from '../../../lexicons/zone/stratos/moderation/getRecord.json' with { type: 'json' }
 import zoneStratosModerationQueryLabels from '../../../lexicons/zone/stratos/moderation/queryLabels.json' with { type: 'json' }
 import zoneStratosServerListDomains from '../../../lexicons/zone/stratos/server/listDomains.json' with { type: 'json' }
 import zoneStratosSpaceGetRecord from '../../../lexicons/zone/stratos/space/getRecord.json' with { type: 'json' }
@@ -115,6 +118,7 @@ export const stratosLexicons: LexiconDoc[] = [
   zoneStratosFeedgenDescribeFeed as LexiconDoc,
   zoneStratosFeedgenGetBlob as LexiconDoc,
   zoneStratosFeedgenGetFeed as LexiconDoc,
+  zoneStratosFeedgenGetModerationPostThread as LexiconDoc,
   zoneStratosFeedgenGetPosts as LexiconDoc,
   zoneStratosFeedgenGetPostThread as LexiconDoc,
   zoneStratosIdentityResolveEnrollments as LexiconDoc,
@@ -129,6 +133,8 @@ export const stratosLexicons: LexiconDoc[] = [
   zoneStratosRepoUploadBlob as LexiconDoc,
   zoneStratosModerationCreateLabel as LexiconDoc,
   zoneStratosModerationDefs as LexiconDoc,
+  zoneStratosModerationGetBlob as LexiconDoc,
+  zoneStratosModerationGetRecord as LexiconDoc,
   zoneStratosModerationQueryLabels as LexiconDoc,
   zoneStratosServerListDomains as LexiconDoc,
   zoneStratosSpaceGetRecord as LexiconDoc,

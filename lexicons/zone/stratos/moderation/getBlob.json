@@ -1,0 +1,35 @@
+{
+  "lexicon": 1,
+  "id": "zone.stratos.moderation.getBlob",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Read a Stratos-hosted blob for moderation inspection, including blobs on taken-down records and accounts. Allowlisted moderation services only.",
+      "parameters": {
+        "type": "params",
+        "required": ["did", "cid"],
+        "properties": {
+          "did": {
+            "type": "string",
+            "format": "did"
+          },
+          "cid": {
+            "type": "string",
+            "format": "cid"
+          }
+        }
+      },
+      "output": {
+        "encoding": "*/*"
+      },
+      "errors": [
+        {
+          "name": "RepoNotFound"
+        },
+        {
+          "name": "BlobNotFound"
+        }
+      ]
+    }
+  }
+}

@@ -30,6 +30,7 @@ mod authorization;
 mod blob;
 mod feed;
 mod identity;
+mod moderation;
 mod posts;
 mod response;
 mod thread;
@@ -43,6 +44,7 @@ use feed::{feed_error, get_feed};
 use identity::{
     describe_feed, did_document, feed_describe_feed, feed_did_document, feed_health, health,
 };
+use moderation::get_moderation_post_thread;
 use posts::get_posts;
 use response::{current_timestamp, private_bytes, private_json, xrpc_error};
 use thread::get_post_thread;
@@ -186,6 +188,10 @@ fn router_with_feed_with_request_limit(
             "/xrpc/zone.stratos.feedgen.getPostThread",
             get(get_post_thread),
         )
+        .route(
+            "/xrpc/zone.stratos.feedgen.getModerationPostThread",
+            get(get_moderation_post_thread),
+        )
         .with_state(state)
         .layer(middleware::from_fn_with_state(
             telemetry,
@@ -213,6 +219,9 @@ async fn record_http_request(
         "/xrpc/zone.stratos.feedgen.getBlob" => "/xrpc/zone.stratos.feedgen.getBlob",
         "/xrpc/zone.stratos.feedgen.getPosts" => "/xrpc/zone.stratos.feedgen.getPosts",
         "/xrpc/zone.stratos.feedgen.getPostThread" => "/xrpc/zone.stratos.feedgen.getPostThread",
+        "/xrpc/zone.stratos.feedgen.getModerationPostThread" => {
+            "/xrpc/zone.stratos.feedgen.getModerationPostThread"
+        }
         _ => "/unmatched",
     };
     let timer = telemetry.begin_http_request();
