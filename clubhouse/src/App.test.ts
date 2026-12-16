@@ -103,6 +103,50 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
+describe('topic navigation', () => {
+  it('closes the reply dialog on Back and All topics without reopening it on Forward', async () => {
+    const topic = post()
+    const roomPath = '/rooms/nerv'
+    const topicPath = `${roomPath}?topic=${encodeURIComponent(topic.uri)}`
+    const path = () => window.location.pathname + window.location.search
+    const replyContext = () =>
+      document.querySelector('dialog[open] .reply-context')?.textContent
+    function expectTopicList() {
+      expect(path()).toBe(roomPath)
+      expect(
+        document.querySelector('.topic-card .post-text')?.textContent,
+      ).toBe(topic.text)
+      expect(document.querySelector('dialog[open]')).toBeNull()
+    }
+
+    renderRoom()
+    await vi.waitFor(expectTopicList)
+    button('Reply').click()
+    await tick()
+    expect(path()).toBe(topicPath)
+    expect(replyContext()).toBe(topic.text)
+
+    window.history.back()
+    await vi.waitFor(expectTopicList)
+
+    window.history.forward()
+    await vi.waitFor(() => {
+      expect(path()).toBe(topicPath)
+      expect(
+        document.querySelector('.topic-root .post-text')?.textContent,
+      ).toBe(topic.text)
+      expect(document.querySelector('dialog[open]')).toBeNull()
+    })
+
+    button('Reply to topic').click()
+    await tick()
+    expect(replyContext()).toBe(topic.text)
+    button('All topics').click()
+    await tick()
+    expectTopicList()
+  })
+})
+
 describe('room loading', () => {
   it('starts the catalogue before dynamic session setup and renders it while auth and membership are pending', async () => {
     const catalog = deferred<typeof rooms>()

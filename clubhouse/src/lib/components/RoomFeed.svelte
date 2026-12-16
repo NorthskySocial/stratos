@@ -90,6 +90,8 @@
 
 </script>
 
+<svelte:window onpopstate={closeReply} />
+
 <div class="feed-panel">
   {#if !topicUri}
     <form class="post-composer" onsubmit={(event) => { event.preventDefault(); void submitTopic() }}>
