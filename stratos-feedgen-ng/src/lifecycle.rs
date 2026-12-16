@@ -156,6 +156,44 @@ impl ControlLifecycle {
         )
     }
 
+    pub fn serve_viewer_posts(
+        &self,
+        did: &str,
+        feeds: &FeedRegistry,
+        uris: &[String],
+        now: u64,
+        as_of: &str,
+        blob_base_url: &str,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let _transition = self.transition.lock().expect("lifecycle lock poisoned");
+        if !self
+            .readiness
+            .lock()
+            .expect("readiness lock poisoned")
+            .is_ready()
+        {
+            return Err(FeedServiceError::FeedNotReady);
+        }
+        let authorization = self
+            .authorizations
+            .lock()
+            .expect("authorization lock poisoned")
+            .current(did, now)
+            .ok_or(FeedServiceError::AuthorizationUnavailable)?;
+        let projection = self.projection.lock().expect("projection lock poisoned");
+        FeedService::new(feeds, &projection).serve_posts_serialized(
+            FeedViewerAuthorization {
+                did: &authorization.did,
+                boundaries: &authorization.boundaries,
+                expires_at: authorization.expires_at,
+            },
+            uris,
+            now,
+            as_of,
+            blob_base_url,
+        )
+    }
+
     pub fn prepare_viewer_blob(
         &self,
         did: &str,

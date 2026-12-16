@@ -1,5 +1,7 @@
 use super::*;
 
+pub const MAX_GET_POSTS_URIS: usize = 25;
+
 impl EncryptedStore {
     pub fn list_posts_by_boundary(
         &self,
@@ -127,6 +129,149 @@ impl EncryptedStore {
             .map_err(StoreError::Open)?;
         statement
             .query_map(params![boundary, as_of, parents], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+            })
+            .map_err(StoreError::Open)?
+            .collect::<Result<_, _>>()
+            .map_err(StoreError::Open)
+    }
+
+    pub fn get_posts_by_uris(
+        &self,
+        uris: &[String],
+        allowed_boundaries: &[String],
+        as_of: &str,
+    ) -> Result<Vec<FeedPost>, StoreError> {
+        if !is_utc_timestamp(as_of) || uris.len() > MAX_GET_POSTS_URIS {
+            return Err(StoreError::InvalidProjectionMutation);
+        }
+        if uris.is_empty() || allowed_boundaries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let uris_json =
+            serde_json::to_string(uris).map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let boundaries_json = serde_json::to_string(allowed_boundaries)
+            .map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT p.uri, p.author_did, p.cid, p.sort_at, p.indexed_at, p.record_json, p.blob_refs_json,
+                  COALESCE((SELECT json_group_array(boundary) FROM post_boundary WHERE uri = p.uri), '[]')
+                 FROM post p
+                 WHERE p.uri IN (SELECT value FROM json_each(?1))
+                   AND p.retained_at > ?2
+                   AND EXISTS (
+                     SELECT 1 FROM post_boundary b
+                     WHERE b.uri = p.uri
+                       AND b.boundary IN (SELECT value FROM json_each(?3))
+                   )",
+            )
+            .map_err(StoreError::Open)?;
+        let rows = statement
+            .query_map(
+                params![uris_json, as_of, boundaries_json],
+                feed_post_from_row,
+            )
+            .map_err(StoreError::Open)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::Open)?;
+        let mut by_uri: std::collections::HashMap<String, FeedPost> = rows
+            .into_iter()
+            .map(|post| (post.uri.clone(), post))
+            .collect();
+        let mut ordered = Vec::with_capacity(by_uri.len());
+        for uri in uris {
+            if let Some(post) = by_uri.remove(uri) {
+                ordered.push(post);
+            }
+        }
+        Ok(ordered)
+    }
+
+    pub fn interaction_summaries_for_boundaries(
+        &self,
+        boundaries: &[String],
+        viewer: Option<&str>,
+        uris: &[String],
+        as_of: &str,
+    ) -> Result<std::collections::BTreeMap<String, InteractionSummary>, StoreError> {
+        if !is_utc_timestamp(as_of) || uris.len() > usize::from(crate::cursor::MAX_FEED_LIMIT) {
+            return Err(StoreError::InvalidProjectionMutation);
+        }
+        if boundaries.is_empty() || uris.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let boundaries_json =
+            serde_json::to_string(boundaries).map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let subjects_json =
+            serde_json::to_string(uris).map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT subject_uri,
+                   COUNT(DISTINCT CASE WHEN kind = 'like' THEN actor_did END),
+                   COUNT(DISTINCT CASE WHEN kind = 'repost' THEN actor_did END),
+                   MIN(CASE WHEN kind = 'like' AND ?2 IS NOT NULL AND actor_did = ?2 THEN uri END),
+                   MIN(CASE WHEN kind = 'repost' AND ?2 IS NOT NULL AND actor_did = ?2 THEN uri END)
+                 FROM interaction
+                 WHERE boundary IN (SELECT value FROM json_each(?1))
+                   AND retained_at > ?3
+                   AND subject_uri IN (SELECT value FROM json_each(?4))
+                 GROUP BY subject_uri",
+            )
+            .map_err(StoreError::Open)?;
+        statement
+            .query_map(
+                params![boundaries_json, viewer, as_of, subjects_json],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        InteractionSummary {
+                            like_count: row.get(1)?,
+                            repost_count: row.get(2)?,
+                            reply_count: 0,
+                            viewer_like: row.get(3)?,
+                            viewer_repost: row.get(4)?,
+                        },
+                    ))
+                },
+            )
+            .map_err(StoreError::Open)?
+            .collect::<Result<_, _>>()
+            .map_err(StoreError::Open)
+    }
+
+    pub fn reply_counts_for_boundaries(
+        &self,
+        boundaries: &[String],
+        uris: &[String],
+        as_of: &str,
+    ) -> Result<std::collections::BTreeMap<String, u32>, StoreError> {
+        if !is_utc_timestamp(as_of) || uris.len() > usize::from(crate::cursor::MAX_FEED_LIMIT) {
+            return Err(StoreError::InvalidProjectionMutation);
+        }
+        if boundaries.is_empty() || uris.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let boundaries_json =
+            serde_json::to_string(boundaries).map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let parents_json =
+            serde_json::to_string(uris).map_err(|_| StoreError::InvalidProjectionMutation)?;
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT p.reply_parent_uri, COUNT(DISTINCT p.uri)
+                 FROM post p
+                 JOIN post_boundary b ON b.uri = p.uri
+                 WHERE b.boundary IN (SELECT value FROM json_each(?1))
+                   AND p.retained_at > ?2
+                   AND p.reply_parent_uri IS NOT NULL
+                   AND p.reply_parent_uri IN (SELECT value FROM json_each(?3))
+                 GROUP BY p.reply_parent_uri",
+            )
+            .map_err(StoreError::Open)?;
+        statement
+            .query_map(params![boundaries_json, as_of, parents_json], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
             })
             .map_err(StoreError::Open)?
@@ -1056,5 +1201,191 @@ mod tests {
             )
             .unwrap();
         assert_eq!(at_expiry.get(parent_uri), None);
+    }
+
+    #[test]
+    fn get_posts_by_uris_returns_mixed_custody_in_requested_order_and_omits_hidden() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let red_tail = "did:web:stratos.example.test/red-tail";
+        let bebop_space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+
+        let stratos_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/swordfish";
+        let hidden_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/hidden-red-tail";
+        let expired_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/expired";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: stratos_uri.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike1".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"Swordfish"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned(), red_tail.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: hidden_uri.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike2".to_owned(),
+                        sort_at: MIDDLE.to_owned(),
+                        indexed_at: MIDDLE.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"Hidden"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![red_tail.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: expired_uri.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyspike3".to_owned(),
+                        sort_at: MIDDLE.to_owned(),
+                        indexed_at: MIDDLE.to_owned(),
+                        retained_at: "1998-04-03T11:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"Expired"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let target = space_target(&mut store, bebop, bebop_space, "did:plc:jetblack");
+        let mut state = crate::space_set_hash::SetHashState::empty();
+        let space_rec = space_record(
+            "hammerhead",
+            serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Hammerhead",
+                "createdAt": NEWEST
+            }),
+            &mut state,
+        );
+        let commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:jetblack",
+            bebop_space,
+            "3jzfcijpj2z2a",
+            state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &target,
+                &commit,
+                &[space_rec],
+                "2098-05-03T00:00:00.000Z",
+                NEWEST,
+            )
+            .unwrap();
+        let space_uri = format!("{bebop_space}/did:plc:jetblack/zone.stratos.feed.post/hammerhead");
+        let missing_uri = "at://did:plc:fayevalentine/zone.stratos.feed.post/missing".to_owned();
+
+        let posts = store
+            .get_posts_by_uris(
+                &[
+                    space_uri.clone(),
+                    hidden_uri.to_owned(),
+                    expired_uri.to_owned(),
+                    missing_uri,
+                    stratos_uri.to_owned(),
+                ],
+                &[bebop.to_owned()],
+                READ_AT,
+            )
+            .unwrap();
+        assert_eq!(
+            posts.iter().map(|p| p.uri.as_str()).collect::<Vec<_>>(),
+            vec![space_uri.as_str(), stratos_uri]
+        );
+        assert!(
+            store
+                .get_posts_by_uris(&[stratos_uri.to_owned()], &[], READ_AT)
+                .unwrap()
+                .is_empty()
+        );
+        let too_many = (0..=MAX_GET_POSTS_URIS)
+            .map(|index| format!("at://did:plc:spikespiegel/zone.stratos.feed.post/{index}"))
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            store.get_posts_by_uris(&too_many, &[bebop.to_owned()], READ_AT),
+            Err(StoreError::InvalidProjectionMutation)
+        ));
+    }
+
+    #[test]
+    fn multi_boundary_summaries_and_reply_counts_dedup_across_boundaries() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let red_tail = "did:web:stratos.example.test/red-tail";
+        let parent_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/parent";
+        let reply_both = "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-both";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: reply_both.to_owned(),
+                    author_did: "did:plc:fayevalentine".to_owned(),
+                    cid: "bafyfayereply".to_owned(),
+                    sort_at: MIDDLE.to_owned(),
+                    indexed_at: MIDDLE.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("Both", parent_uri, parent_uri),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned(), red_tail.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![ProjectionInteraction {
+                        uri: "at://did:plc:fayevalentine/app.bsky.feed.like/one".to_owned(),
+                        actor_did: "did:plc:fayevalentine".to_owned(),
+                        kind: InteractionKind::Like,
+                        subject_uri: parent_uri.to_owned(),
+                        boundary: bebop.to_owned(),
+                        indexed_at: MIDDLE.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    }],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        let boundaries = vec![bebop.to_owned(), red_tail.to_owned()];
+        let uris = vec![parent_uri.to_owned()];
+        let counts = store
+            .reply_counts_for_boundaries(&boundaries, &uris, READ_AT)
+            .unwrap();
+        assert_eq!(counts.get(parent_uri), Some(&1));
+
+        let anon_summaries = store
+            .interaction_summaries_for_boundaries(&boundaries, None, &uris, READ_AT)
+            .unwrap();
+        assert_eq!(anon_summaries[parent_uri].like_count, 1);
+        assert_eq!(anon_summaries[parent_uri].viewer_like, None);
+
+        let faye_summaries = store
+            .interaction_summaries_for_boundaries(
+                &boundaries,
+                Some("did:plc:fayevalentine"),
+                &uris,
+                READ_AT,
+            )
+            .unwrap();
+        assert_eq!(
+            faye_summaries[parent_uri].viewer_like.as_deref(),
+            Some("at://did:plc:fayevalentine/app.bsky.feed.like/one")
+        );
     }
 }
