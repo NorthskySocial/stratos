@@ -1,5 +1,8 @@
 import express from 'express'
-import type { NodeOAuthClient } from '@atproto/oauth-client-node'
+import {
+  OAuthCallbackError,
+  type NodeOAuthClient,
+} from '@atproto/oauth-client-node'
 import type { IdResolver } from '@atproto/identity'
 import {
   classifyCustody,
@@ -20,10 +23,15 @@ import { INACTIVE_ENROLLMENT_DENIED_BODY } from '../enrollment-denied.js'
 import { detectSpacesCapability } from '../spaces-capability.js'
 import {
   decodeRoomOAuthState,
+  extractRedirectTargetFromState,
   InvalidRoomOAuthStateError,
   isRoomOAuthStateCandidate,
   type RoomOAuthState,
 } from '../room-oauth-state.js'
+import {
+  trySendFailureRedirect,
+  type EnrollmentRedirectErrorCode,
+} from './redirect-response.js'
 
 export const handleCallback = (config: OAuthRoutesConfig) => {
   const {
@@ -46,12 +54,14 @@ export const handleCallback = (config: OAuthRoutesConfig) => {
   const allowedSchemes = isSecure ? ['https:'] : ['http:', 'https:']
 
   return async (req: express.Request, res: express.Response) => {
+    let verifiedRedirectTo: string | undefined
     try {
       const params = new URLSearchParams(req.url.split('?')[1] || '')
 
       // Complete the OAuth flow. `state` carries the redirect target that
       // `handleAuthorize` verified before it started this flow.
       const { session, state } = await oauthClient.callback(params)
+      verifiedRedirectTo = extractRedirectTargetFromState(state)
       const did = session.sub
       await config.refreshBoundaryConfiguration?.()
       const configuredEnrollBoundaries = selectEnrollBoundaries(
@@ -71,7 +81,15 @@ export const handleCallback = (config: OAuthRoutesConfig) => {
         await config.enrollmentValidator.validate(did)
 
       if (!enrollmentResult.allowed) {
-        return denyEnrollment(res, did, enrollmentResult.reason, oauthClient)
+        return await denyEnrollment({
+          res,
+          did,
+          reason: enrollmentResult.reason,
+          oauthClient,
+          verifiedRedirectTo,
+          allowedSchemes,
+          logger,
+        })
       }
 
       // A successful callback does not prove the requested space grant exists.
@@ -90,7 +108,12 @@ export const handleCallback = (config: OAuthRoutesConfig) => {
       let alreadyEnrolled = false
       try {
         if (await hasInactiveEnrollment(enrollmentStore, did)) {
-          return denyInactiveEnrollment(res)
+          return denyInactiveEnrollment({
+            res,
+            verifiedRedirectTo,
+            allowedSchemes,
+            logger,
+          })
         }
 
         alreadyEnrolled = await enrollmentStore.isEnrolled(did)
@@ -145,19 +168,58 @@ export const handleCallback = (config: OAuthRoutesConfig) => {
         logger,
       })
     } catch (err) {
-      handleCallbackError(res, err, logger, devMode)
+      handleCallbackError({
+        res,
+        err,
+        verifiedRedirectTo,
+        allowedSchemes,
+        logger,
+        devMode,
+      })
     }
   }
 }
 
-async function denyEnrollment(
-  res: express.Response,
-  did: string,
-  reason: string | undefined,
-  oauthClient: NodeOAuthClient,
-) {
+async function denyEnrollment(deps: {
+  res: express.Response
+  did: string
+  reason: string | undefined
+  oauthClient: NodeOAuthClient
+  verifiedRedirectTo: string | undefined
+  allowedSchemes: string[]
+  logger: Logger | undefined
+}) {
+  const {
+    res,
+    did,
+    reason,
+    oauthClient,
+    verifiedRedirectTo,
+    allowedSchemes,
+    logger,
+  } = deps
+
   // Clean up the session since enrollment is not allowed
-  await oauthClient.revoke(did)
+  try {
+    await oauthClient.revoke(did)
+  } catch (err) {
+    logger?.warn(
+      { did, err: err instanceof Error ? err.message : String(err) },
+      'failed to revoke session for denied enrollment',
+    )
+  }
+
+  if (
+    trySendFailureRedirect({
+      res,
+      redirectTo: verifiedRedirectTo,
+      allowedSchemes,
+      errorCode: 'EnrollmentDenied',
+      logger,
+    })
+  ) {
+    return
+  }
 
   const messages: Record<string, string> = {
     NotInAllowlist: 'Your account is not eligible for this Stratos service',
@@ -556,17 +618,51 @@ function sendOAuthResponse(deps: {
   }
 }
 
-function handleCallbackError(
-  res: express.Response,
-  err: unknown,
-  logger: Logger | undefined,
-  devMode: boolean,
-) {
+function classifyCallbackErrorCode(err: unknown): EnrollmentRedirectErrorCode {
+  if (err instanceof InvalidRoomOAuthStateError) {
+    return 'InvalidState'
+  }
+  if (err instanceof OAuthCallbackError) {
+    const oauthError = err.params.get('error')
+    if (oauthError === 'access_denied') return 'AccessDenied'
+    if (oauthError === 'invalid_scope') return 'InvalidScope'
+    return 'CallbackError'
+  }
+  return 'CallbackError'
+}
+
+function handleCallbackError(deps: {
+  res: express.Response
+  err: unknown
+  verifiedRedirectTo: string | undefined
+  allowedSchemes: string[]
+  logger: Logger | undefined
+  devMode: boolean
+}) {
+  const { res, err, verifiedRedirectTo, allowedSchemes, logger, devMode } = deps
+  const redirectTo =
+    verifiedRedirectTo ??
+    (err instanceof OAuthCallbackError
+      ? extractRedirectTargetFromState(err.state)
+      : undefined)
   const errMsg = err instanceof Error ? err.message : String(err)
   const errStack = err instanceof Error ? err.stack : undefined
   logger?.error({ err: errMsg, stack: errStack }, 'OAuth callback failed')
   console.error('OAuth callback failed:', errMsg)
   if (errStack) console.error(errStack)
+
+  if (
+    trySendFailureRedirect({
+      res,
+      redirectTo,
+      allowedSchemes,
+      errorCode: classifyCallbackErrorCode(err),
+      logger,
+    })
+  ) {
+    return
+  }
+
   if (err instanceof InvalidRoomOAuthStateError) {
     res
       .status(400)
@@ -604,6 +700,23 @@ async function hasInactiveEnrollment(
  * The session is left in place: the PDS sync worker restores it, and a lifted
  * hold needs it.
  */
-function denyInactiveEnrollment(res: express.Response) {
-  return res.status(403).json(INACTIVE_ENROLLMENT_DENIED_BODY)
+function denyInactiveEnrollment(deps: {
+  res: express.Response
+  verifiedRedirectTo: string | undefined
+  allowedSchemes: string[]
+  logger: Logger | undefined
+}) {
+  if (
+    trySendFailureRedirect({
+      res: deps.res,
+      redirectTo: deps.verifiedRedirectTo,
+      allowedSchemes: deps.allowedSchemes,
+      errorCode: 'EnrollmentDenied',
+      logger: deps.logger,
+    })
+  ) {
+    return
+  }
+
+  return deps.res.status(403).json(INACTIVE_ENROLLMENT_DENIED_BODY)
 }

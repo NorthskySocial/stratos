@@ -471,7 +471,7 @@ export interface CallbackHarness {
   pdsSyncWorker: PdsEnrollmentSyncWorker
   initRepo: ReturnType<typeof vi.fn>
   createSigningKey: ReturnType<typeof vi.fn>
-  complete: (did: string) => Promise<MockHttpResponse>
+  complete: (did: string, state?: string | null) => Promise<MockHttpResponse>
   revokeAs: (did: string) => Promise<MockHttpResponse>
 }
 
@@ -547,12 +547,13 @@ export function buildCallbackHarness(
     pdsSyncWorker,
     initRepo,
     createSigningKey,
-    complete: async (did) => {
+    complete: async (did, state) => {
       oauthClient.callback.mockResolvedValue({
         session: {
           sub: did,
           getTokenInfo: vi.fn().mockResolvedValue({ scope: 'atproto' }),
         },
+        ...(state !== undefined ? { state } : {}),
       })
       const res = mockHttpResponse()
       const handler = handleCallback(config as never) as unknown as (

@@ -173,14 +173,29 @@ answers `501 MethodNotImplemented`.
 ## Enrollment
 
 Enrollment happens in the browser, through `/oauth/authorize` and
-`/oauth/callback`. When the service refuses an enrollment, the callback
-responds on the Stratos origin with a JSON error:
+`/oauth/callback`. When the request carried a verified `redirect_uri` and the
+failure happens after redirect verification, Stratos redirects back to your app
+with `?stratos_enrolled=false&error=<code>`:
 
-| Error              | Status | Meaning                                                            |
-| ------------------ | ------ | ------------------------------------------------------------------ |
-| `EnrollmentDenied` | 403    | The user may not enroll, for example they are not on the allowlist |
-| `InvalidState`     | 400    | The OAuth state is missing or expired. Start the flow again.       |
-| `CallbackError`    | 500    | The callback failed for another reason                             |
+| `error`              | Meaning                                                          |
+| -------------------- | ---------------------------------------------------------------- |
+| `AuthorizationError` | Starting OAuth failed after `redirect_uri` verification          |
+| `EnrollmentDenied`   | The user may not enroll, or their enrollment is inactive or held |
+| `AccessDenied`       | The user or PDS denied authorization (`access_denied`)           |
+| `InvalidScope`       | The PDS rejected a requested scope (`invalid_scope`)             |
+| `InvalidState`       | The selected room is no longer available                         |
+| `CallbackError`      | The callback failed for another reason                           |
+
+When no verified `redirect_uri` exists (omitted, rejected, or missing/expired
+OAuth state), Stratos responds on the Stratos origin with a JSON error:
+
+| Error                | Status  | Meaning                                                                 |
+| -------------------- | ------- | ----------------------------------------------------------------------- |
+| `InvalidRequest`     | 400     | Missing `handle`, unknown room, or a missing or rejected `redirect_uri` |
+| `AuthorizationError` | 400/500 | Starting OAuth failed without a verified `redirect_uri`                 |
+| `EnrollmentDenied`   | 403     | The user may not enroll, for example they are not on the allowlist      |
+| `InvalidState`       | 400     | The OAuth state is missing or invalid                                   |
+| `CallbackError`      | 500     | The callback failed for another reason                                  |
 
 A successful enrollment redirects back to your app with
 `?stratos_enrolled=true`.
