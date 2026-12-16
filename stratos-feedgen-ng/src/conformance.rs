@@ -403,6 +403,7 @@ mod tests {
                 metrics_export: crate::config::MetricsExportConfig {
                     otlp_http_endpoint: None,
                 },
+                disabled_collections: crate::config::InteractionPolicy::default(),
             },
             FeedRegistry::new(Vec::new()).unwrap(),
             Arc::new(Mutex::new(FeedReadinessGate::default())),

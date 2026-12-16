@@ -16,12 +16,12 @@ use super::space::{
 };
 use super::*;
 use crate::{
-    config::{MAX_SPACE_REPO_RECORDS, MAX_SPACE_VERIFICATION_ROWS},
+    config::{InteractionPolicy, MAX_SPACE_REPO_RECORDS, MAX_SPACE_VERIFICATION_ROWS},
     identifier::{Did, FEED_SPACE_TYPE, RecordUri, SpaceUri},
     space_mac::MacVerifiedCommit,
-    space_ops::{ChangeSet, RepoOp, projection_mutations},
+    space_ops::{ChangeSet, RepoOp, projection_mutations_with_policy},
     space_set_hash::{RecordPath, SetHashState, set_hash_element},
-    space_sync::{MAX_SPACE_PAGE_OPS, is_projected_collection},
+    space_sync::{MAX_SPACE_PAGE_OPS, is_projected_collection_with_policy},
 };
 
 /// What a promotion is for: one member's repo in one space, read from `host`
@@ -76,6 +76,28 @@ impl EncryptedStore {
         retained_at: &str,
         observed_at: &str,
     ) -> Result<(), StoreError> {
+        self.promote_verified_space_repo_with_policy(
+            target,
+            base_rev,
+            commit,
+            change_set,
+            retained_at,
+            observed_at,
+            &InteractionPolicy::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn promote_verified_space_repo_with_policy(
+        &mut self,
+        target: &VerifiedSpaceTarget,
+        base_rev: Option<&str>,
+        commit: &MacVerifiedCommit,
+        change_set: &ChangeSet,
+        retained_at: &str,
+        observed_at: &str,
+        policy: &InteractionPolicy,
+    ) -> Result<(), StoreError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -88,6 +110,7 @@ impl EncryptedStore {
             change_set,
             retained_at,
             observed_at,
+            policy,
         )?;
         transaction.commit().map_err(StoreError::Open)
     }
@@ -123,6 +146,25 @@ impl EncryptedStore {
         retained_at: &str,
         observed_at: &str,
     ) -> Result<(), StoreError> {
+        self.replace_verified_space_repo_with_policy(
+            target,
+            commit,
+            records,
+            retained_at,
+            observed_at,
+            &InteractionPolicy::default(),
+        )
+    }
+
+    pub fn replace_verified_space_repo_with_policy(
+        &mut self,
+        target: &VerifiedSpaceTarget,
+        commit: &MacVerifiedCommit,
+        records: &[VerifiedSpaceRecord],
+        retained_at: &str,
+        observed_at: &str,
+        policy: &InteractionPolicy,
+    ) -> Result<(), StoreError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -134,6 +176,7 @@ impl EncryptedStore {
             records,
             retained_at,
             observed_at,
+            policy,
         )?;
         #[cfg(test)]
         REPLACEMENT_WRITE_OBSERVER.with(|observer| {
@@ -249,6 +292,18 @@ impl EncryptedStore {
             .collect();
         posts.sort();
         posts
+    }
+
+    pub(crate) fn space_repo_records(&self) -> Vec<(String, String, String)> {
+        self.connection
+            .prepare(
+                "SELECT collection, rkey, cid FROM space_repo_record ORDER BY collection, rkey",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
     }
 
     /// No store operation leaves a checkpoint under a generation other than
@@ -471,6 +526,7 @@ fn check_projection_maximum(
 
 /// Everything a promotion decides and writes. The caller owns the transaction,
 /// so dropping it without committing leaves no trace.
+#[allow(clippy::too_many_arguments)]
 fn write_verified_promotion(
     transaction: &rusqlite::Transaction<'_>,
     target: &VerifiedSpaceTarget,
@@ -479,6 +535,7 @@ fn write_verified_promotion(
     change_set: &ChangeSet,
     retained_at: &str,
     observed_at: &str,
+    policy: &InteractionPolicy,
 ) -> Result<(), StoreError> {
     check_timestamps(&[retained_at, observed_at])?;
     let (space, author, generation) = check_target(transaction, target)?;
@@ -530,7 +587,7 @@ fn write_verified_promotion(
     if &state.digest() != commit.data() {
         return Err(StoreError::SpaceRepoDigestMismatch);
     }
-    let mutations = projection_mutations(&space, &author, changes, observed_at)
+    let mutations = projection_mutations_with_policy(&space, &author, changes, observed_at, policy)
         .map_err(|_| StoreError::SpaceRepoInvalid)?;
     let rows = stage_rows(mutations, &target.boundary, observed_at);
     check_projection_maximum(transaction, target, &rows)?;
@@ -585,6 +642,7 @@ fn write_verified_replacement(
     records: &[VerifiedSpaceRecord],
     retained_at: &str,
     observed_at: &str,
+    policy: &InteractionPolicy,
 ) -> Result<(), StoreError> {
     check_timestamps(&[retained_at, observed_at])?;
     let (space, author, generation) = check_target(transaction, target)?;
@@ -605,14 +663,22 @@ fn write_verified_replacement(
     }
     // Only a collection the projection does not read may arrive without its
     // record; for the others the projection would have nothing to serve.
-    if records
-        .iter()
-        .any(|record| record.value.is_none() && is_projected_collection(record.path.collection()))
-    {
+    if records.iter().any(|record| {
+        record.value.is_none()
+            && is_projected_collection_with_policy(record.path.collection(), policy)
+    }) {
         return Err(StoreError::SpaceRepoInvalid);
     }
     let held = held_cids(transaction, target)?;
-    let rebuilt = rebuild_state(&space, &author, commit.rev(), records, observed_at, &held)?;
+    let rebuilt = rebuild_state(
+        &space,
+        &author,
+        commit.rev(),
+        records,
+        observed_at,
+        &held,
+        policy,
+    )?;
     if &rebuilt.state.digest() != commit.data() {
         return Err(StoreError::SpaceRepoDigestMismatch);
     }
@@ -747,6 +813,7 @@ fn rebuild_state(
     records: &[VerifiedSpaceRecord],
     observed_at: &str,
     held: &HashMap<(String, String), String>,
+    policy: &InteractionPolicy,
 ) -> Result<RebuiltRepo, StoreError> {
     let mut state = SetHashState::empty();
     let mut mutations = Vec::new();
@@ -759,7 +826,8 @@ fn rebuild_state(
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| StoreError::SpaceRepoInvalid)?;
-        let change_set = ChangeSet::apply(state, &ops).map_err(|_| StoreError::SpaceRepoInvalid)?;
+        let change_set = ChangeSet::apply_with_policy(state, &ops, policy)
+            .map_err(|_| StoreError::SpaceRepoInvalid)?;
         let unchanged: HashSet<String> = change_set
             .changes()
             .iter()
@@ -775,10 +843,16 @@ fn rebuild_state(
             })
             .collect();
         mutations.extend(
-            projection_mutations(space, author, change_set.changes(), observed_at)
-                .map_err(|_| StoreError::SpaceRepoInvalid)?
-                .into_iter()
-                .filter(|mutation| !unchanged.contains(mutation_uri(mutation))),
+            projection_mutations_with_policy(
+                space,
+                author,
+                change_set.changes(),
+                observed_at,
+                policy,
+            )
+            .map_err(|_| StoreError::SpaceRepoInvalid)?
+            .into_iter()
+            .filter(|mutation| !unchanged.contains(mutation_uri(mutation))),
         );
         kept_uris.extend(unchanged);
         state = change_set.state().clone();
@@ -904,7 +978,7 @@ mod tests {
     use super::*;
     use crate::{
         moderation_label::{LabelPage, LabelSubject, ModerationLabel},
-        space_ops::decode_op_page,
+        space_ops::{decode_op_page, projection_mutations},
         space_record::{encode_record, record_cid},
         space_set_hash::RecordPath,
         space_value_budget::ValueBudget,
@@ -2011,6 +2085,7 @@ mod tests {
                 &change_set,
                 RETAINED,
                 OBSERVED,
+                &InteractionPolicy::default(),
             )
             .unwrap();
             let written: i64 = transaction
@@ -3220,6 +3295,7 @@ mod tests {
                 &replacement,
                 RETAINED,
                 OBSERVED,
+                &InteractionPolicy::default(),
             )
             .unwrap();
             let written: i64 = transaction

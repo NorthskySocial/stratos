@@ -44,6 +44,34 @@ pub struct MetricsExportConfig {
     pub otlp_http_endpoint: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct InteractionPolicy {
+    disabled: std::collections::BTreeSet<crate::store::InteractionKind>,
+}
+
+impl InteractionPolicy {
+    pub const fn empty() -> Self {
+        Self {
+            disabled: std::collections::BTreeSet::new(),
+        }
+    }
+
+    pub fn new(disabled: impl IntoIterator<Item = crate::store::InteractionKind>) -> Self {
+        Self {
+            disabled: disabled.into_iter().collect(),
+        }
+    }
+
+    pub fn allows_kind(&self, kind: crate::store::InteractionKind) -> bool {
+        !self.disabled.contains(&kind)
+    }
+
+    pub fn allows_collection(&self, collection: &str) -> bool {
+        crate::store::InteractionKind::from_collection(collection)
+            .is_none_or(|kind| self.allows_kind(kind))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FeedgenConfig {
     pub service_did: String,
@@ -59,6 +87,7 @@ pub struct FeedgenConfig {
     pub retention: ProjectionRetention,
     pub actor_max_connections: u16,
     pub metrics_export: MetricsExportConfig,
+    pub disabled_collections: InteractionPolicy,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -73,6 +102,7 @@ pub enum ConfigError {
     InvalidProjectionRetention,
     InvalidActorConnectionLimit,
     InvalidMetricsExportEndpoint,
+    InvalidDisabledCollections,
 }
 
 impl std::fmt::Display for ConfigError {
@@ -103,6 +133,9 @@ impl std::fmt::Display for ConfigError {
             }
             Self::InvalidMetricsExportEndpoint => {
                 formatter.write_str("invalid private OTLP/HTTP metrics endpoint")
+            }
+            Self::InvalidDisabledCollections => {
+                formatter.write_str("invalid FEEDGEN_DISABLED_COLLECTIONS configuration")
             }
         }
     }
@@ -157,6 +190,8 @@ impl FeedgenConfig {
                 env::var("FEEDGEN_OTLP_METRICS_ENDPOINT").ok(),
             )?,
         };
+        config.disabled_collections =
+            parse_disabled_collections(env::var("FEEDGEN_DISABLED_COLLECTIONS").ok())?;
         Ok(config)
     }
 
@@ -245,6 +280,7 @@ impl FeedgenConfig {
             metrics_export: MetricsExportConfig {
                 otlp_http_endpoint: None,
             },
+            disabled_collections: InteractionPolicy::default(),
         })
     }
 }
@@ -415,6 +451,27 @@ fn parse_metrics_export_endpoint(value: Option<String>) -> Result<Option<String>
         return Err(ConfigError::InvalidMetricsExportEndpoint);
     }
     Ok(Some(endpoint.into()))
+}
+
+fn parse_disabled_collections(value: Option<String>) -> Result<InteractionPolicy, ConfigError> {
+    let Some(value) = value else {
+        return Ok(InteractionPolicy::default());
+    };
+    let mut disabled = std::collections::BTreeSet::new();
+    for entry in value.split(',') {
+        let token = entry.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if token == "zone.stratos.feed.post" {
+            return Err(ConfigError::InvalidDisabledCollections);
+        }
+        let Some(kind) = crate::store::InteractionKind::from_collection(token) else {
+            return Err(ConfigError::InvalidDisabledCollections);
+        };
+        disabled.insert(kind);
+    }
+    Ok(InteractionPolicy::new(disabled))
 }
 
 fn parse_storage(
@@ -829,5 +886,44 @@ mod tests {
         assert_eq!(super::SPACE_REPLACEMENT_COOLDOWN.as_secs(), 600);
         assert_eq!(super::SPACE_REPO_NOT_FOUND_CONFIRMATION.as_secs(), 3600);
         assert_eq!(super::SPACE_REPO_NOT_FOUND_MAX_GAP.as_secs(), 1200);
+    }
+
+    #[test]
+    fn disabled_collections_default_to_empty_and_accept_valid_interaction_nsids() {
+        use crate::store::InteractionKind;
+
+        assert_eq!(
+            super::parse_disabled_collections(None).unwrap(),
+            super::InteractionPolicy::default()
+        );
+        assert_eq!(
+            super::parse_disabled_collections(Some(" , , ".to_owned())).unwrap(),
+            super::InteractionPolicy::default()
+        );
+        let policy = super::parse_disabled_collections(Some(
+            " app.bsky.feed.repost , app.bsky.feed.repost , ".to_owned(),
+        ))
+        .unwrap();
+        assert!(!policy.allows_kind(InteractionKind::Repost));
+        assert!(policy.allows_kind(InteractionKind::Like));
+        assert!(!policy.allows_collection("app.bsky.feed.repost"));
+        assert!(policy.allows_collection("app.bsky.feed.like"));
+        assert!(policy.allows_collection("zone.stratos.feed.post"));
+    }
+
+    #[test]
+    fn disabled_collections_rejects_posts_and_unknown_nsids() {
+        for invalid in [
+            "zone.stratos.feed.post",
+            "app.bsky.feed.repost, zone.stratos.feed.post",
+            "app.bsky.feed.post",
+            "not-an-nsid",
+        ] {
+            assert_eq!(
+                super::parse_disabled_collections(Some(invalid.to_owned())),
+                Err(ConfigError::InvalidDisabledCollections),
+                "{invalid}"
+            );
+        }
     }
 }

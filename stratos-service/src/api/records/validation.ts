@@ -67,6 +67,18 @@ export function assertCollectionInHostedSpaceType(collection: string): void {
   }
 }
 
+export function assertCollectionEnabled(
+  collection: string,
+  disabledCollections: readonly string[] | undefined,
+): void {
+  if (disabledCollections?.includes(collection)) {
+    throw new InvalidRequestError(
+      `Collection ${collection} is disabled on this service`,
+      'InvalidCollection',
+    )
+  }
+}
+
 /**
  * Reads the one boundary a record claims.
  * @throws InvalidRequestError if the record does not claim exactly one boundary

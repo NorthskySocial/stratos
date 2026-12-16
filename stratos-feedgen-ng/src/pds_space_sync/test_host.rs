@@ -26,14 +26,15 @@ use tokio::{sync::Notify, time::Instant};
 
 use super::{PageRequest, VerifiedSpaceReader, VerifiedSpaceReaderSource};
 use crate::{
+    config::InteractionPolicy,
     membership_reconciler::PdsPollTarget,
     space_archive::REPO_ARCHIVE_TYPE,
     space_credential::HeldSpaceCredential,
     space_host::{
         ArchiveBody, AuthenticatedArchive, AuthenticatedPage, AuthenticatedReadError,
         RepoArchiveQuery, RepoArchiveTransport, RepoOpsQuery, RepoOpsTransport,
-        SignedArchiveResponse, SignedReadResponse, SpaceHostError, authenticated_archive_read,
-        authenticated_read,
+        SignedArchiveResponse, SignedReadResponse, SpaceHostError,
+        authenticated_archive_read_with_policy, authenticated_read,
     },
     space_identity::{AuthorKemKeyResolver, KemKeyLookupError},
     space_kem::{AuthorKemKey, decapsulate},
@@ -852,8 +853,9 @@ impl VerifiedSpaceReader for TestReader {
         target: &PdsPollTarget,
         deadline: Instant,
         budget: &ValueBudget,
+        policy: &InteractionPolicy,
     ) -> Result<AuthenticatedArchive, AuthenticatedReadError> {
-        authenticated_archive_read(
+        authenticated_archive_read_with_policy(
             self.host.as_ref(),
             self.kem_keys.as_ref(),
             &RepoArchiveQuery {
@@ -863,6 +865,7 @@ impl VerifiedSpaceReader for TestReader {
             deadline,
             &decode_record,
             budget,
+            policy,
         )
         .await
     }

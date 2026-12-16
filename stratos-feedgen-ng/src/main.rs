@@ -63,12 +63,15 @@ async fn run(config: FeedgenConfig) -> Result<(), Box<dyn std::error::Error>> {
 
     // Feeds remain unavailable until verified reconciliation completes.
     let readiness = Arc::new(Mutex::new(FeedReadinessGate::default()));
-    let lifecycle = Arc::new(ControlLifecycle::for_authority_with_telemetry(
-        projection,
-        Arc::clone(&readiness),
-        config.stratos_service_did.clone(),
-        metrics.telemetry(),
-    )?);
+    let lifecycle = Arc::new(
+        ControlLifecycle::for_authority_with_telemetry(
+            projection,
+            Arc::clone(&readiness),
+            config.stratos_service_did.clone(),
+            metrics.telemetry(),
+        )?
+        .with_interaction_policy(config.disabled_collections.clone()),
+    );
     let resolver = Arc::new(HttpIdentityKeyResolver::new(
         Some(&config.plc_url),
         config.plc_private_cidrs.as_deref(),
@@ -89,10 +92,13 @@ async fn run(config: FeedgenConfig) -> Result<(), Box<dyn std::error::Error>> {
         )?),
         Arc::clone(&credential_manager),
     ));
-    let synchronizer = Arc::new(PdsSpaceSynchronizer::new(
-        Arc::new(PinnedVerifiedReaderSource::new(Arc::clone(&resolver) as _)),
-        credential_manager,
-    ));
+    let synchronizer = Arc::new(
+        PdsSpaceSynchronizer::new(
+            Arc::new(PinnedVerifiedReaderSource::new(Arc::clone(&resolver) as _)),
+            credential_manager,
+        )
+        .with_interaction_policy(config.disabled_collections.clone()),
+    );
     let blob_cache = Arc::new(Mutex::new(BlobCache::new(
         MAX_CACHE_BYTES,
         std::time::Duration::from_secs(300),
