@@ -647,4 +647,101 @@ describe('handleAuthorize', () => {
       }),
     )
   })
+
+  describe('failure redirects', () => {
+    it('redirects with AuthorizationError when oauthClient.authorize fails after redirect_uri verification', async () => {
+      config.allowedRedirectOrigins = ['https://bebop.example.test']
+      mockOauthClient.authorize.mockRejectedValue(
+        new Error('Handle resolution failed for spike.bebop.test'),
+      )
+
+      const handler = handleAuthorize(config)
+      const req: any = {
+        query: {
+          handle: 'spike.bebop.test',
+          redirect_uri: 'https://bebop.example.test/callback?flow=enroll',
+        },
+      }
+      const res = makeRes()
+
+      await handler(req, res)
+
+      expect(res.status).not.toHaveBeenCalled()
+      expect(res.json).not.toHaveBeenCalled()
+      expect(res.redirect).toHaveBeenCalledWith(
+        'https://bebop.example.test/callback?flow=enroll&stratos_enrolled=false&error=AuthorizationError',
+      )
+      const redirected = res.redirect.mock.calls[0][0]
+      expect(redirected).not.toContain('Handle resolution')
+      expect(redirected).not.toContain('spike.bebop.test')
+    })
+
+    it('rejects duplicate redirect_uri query parameters with 400 JSON and never redirects', async () => {
+      config.allowedRedirectOrigins = ['https://bebop.example.test']
+      const handler = handleAuthorize(config)
+      const req: any = {
+        query: {
+          handle: 'faye.bebop.test',
+          redirect_uri: [
+            'https://bebop.example.test/callback',
+            'https://evil.example/steal',
+          ],
+        },
+      }
+      const res = makeRes()
+
+      await handler(req, res)
+
+      expect(res.redirect).not.toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'InvalidRequest',
+        message: 'redirect_uri parameter must be a single string',
+      })
+      expect(mockFetchRedirectUris).not.toHaveBeenCalled()
+      expect(mockOauthClient.authorize).not.toHaveBeenCalled()
+    })
+
+    it('never redirects when redirect_uri is rejected', async () => {
+      const handler = handleAuthorize(config)
+      const req: any = {
+        query: {
+          handle: 'jet.bebop.test',
+          redirect_uri: 'https://evil.example/callback',
+        },
+      }
+      const res = makeRes()
+
+      await handler(req, res)
+
+      expect(res.redirect).not.toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ error: 'InvalidRequest' }),
+      )
+    })
+
+    it('never redirects when room is invalid even if redirect_uri is allow-listed', async () => {
+      config.allowedRedirectOrigins = ['https://bebop.example.test']
+      config.roomCatalog = buildRoomCatalog([])
+      const handler = handleAuthorize(config)
+      const req: any = {
+        query: {
+          handle: 'ed.bebop.test',
+          room: 'unknown-room',
+          redirect_uri: 'https://bebop.example.test/callback',
+        },
+      }
+      const res = makeRes()
+
+      await handler(req, res)
+
+      expect(res.redirect).not.toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'InvalidRequest',
+        message: 'Unknown or unavailable room',
+      })
+    })
+  })
 })

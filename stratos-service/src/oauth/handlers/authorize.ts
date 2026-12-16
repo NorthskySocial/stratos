@@ -8,6 +8,7 @@ import {
 import type { OAuthRoutesConfig } from '../routes.js'
 import type { RoomCatalog, RoomDescription } from '../room-catalog.js'
 import { encodeRoomOAuthState } from '../room-oauth-state.js'
+import { trySendFailureRedirect } from './redirect-response.js'
 
 /**
  * Tells a client developer how to make its own redirect target acceptable.
@@ -102,7 +103,7 @@ export const handleAuthorize = (config: OAuthRoutesConfig) => {
 
   return async (req: express.Request, res: express.Response) => {
     const handle = req.query.handle as string
-    const redirectUri = req.query.redirect_uri as string | undefined
+    const rawRedirectUri = req.query.redirect_uri
     const clientId = req.query.client_id as string | undefined
     const roomId = req.query.room as string | undefined
 
@@ -113,6 +114,15 @@ export const handleAuthorize = (config: OAuthRoutesConfig) => {
       })
     }
 
+    if (rawRedirectUri !== undefined && typeof rawRedirectUri !== 'string') {
+      return res.status(400).json({
+        error: 'InvalidRequest',
+        message: 'redirect_uri parameter must be a single string',
+      })
+    }
+    const redirectUri = rawRedirectUri
+
+    let verifiedRedirectTo: string | undefined
     try {
       await config.refreshBoundaryConfiguration?.()
       const selection = selectRoom(config.roomCatalog, roomId, redirectUri)
@@ -143,6 +153,10 @@ export const handleAuthorize = (config: OAuthRoutesConfig) => {
         })
       }
 
+      // Only reached after verifyAuthorizeRedirect accepted `redirectUri` (or
+      // when no redirect_uri was supplied).
+      verifiedRedirectTo = redirectUri
+
       logger?.debug({ handle, scope }, 'Starting OAuth authorization')
       const state = createAuthorizationState(selection.room, redirectUri)
       const authUrl = await oauthClient.authorize(handle, { scope, state })
@@ -156,6 +170,18 @@ export const handleAuthorize = (config: OAuthRoutesConfig) => {
         'OAuth authorize failed',
       )
       console.error('OAuth authorize failed:', errorMsg, errorStack)
+
+      if (
+        trySendFailureRedirect({
+          res,
+          redirectTo: verifiedRedirectTo,
+          allowedSchemes: redirectGates.allowedSchemes,
+          errorCode: 'AuthorizationError',
+          logger,
+        })
+      ) {
+        return
+      }
 
       res.status(isResolutionError(errorMsg) ? 400 : 500).json({
         error: 'AuthorizationError',

@@ -18,7 +18,7 @@ listed in [Error codes](/reference/errors).
 | [A PDS-custody write fails](#a-pds-custody-write-fails)                                 | The session lacks the space scope                              | Ask the user to sign in again                                          |
 | [Posts missing from the feed](#posts-not-appearing-in-the-feed)                         | The viewer lacks the boundary, or the author left              | Check the viewer's boundaries and the author's membership              |
 | [Enrollment redirect fails](#enrollment-redirect-fails)                                 | No client metadata document proves the `redirect_uri`          | Publish client metadata and send `client_id`                           |
-| [JSON error after enrollment](#the-browser-stops-on-a-json-error-after-enrollment)      | Stratos refused the enrollment                                 | Read the `error` in the JSON body                                      |
+| [JSON error after enrollment](#the-browser-stops-on-a-json-error-after-enrollment)      | No verified `redirect_uri` or an invalid `state`               | Pass a verified `redirect_uri`, or read `error` in the JSON body       |
 | [Requests reach the PDS](#requests-go-to-the-pds-instead-of-stratos)                    | `new Agent(session)` with a changed `serviceUrl`               | Wrap the session's fetch handler                                       |
 | [429 errors](#rate-limiting-429-errors)                                                 | The DID passed the write rate limit                            | Retry with exponential backoff                                         |
 | [DPoP nonce errors](#dpop-nonce-errors)                                                 | A proxy hides `DPoP-Nonce`                                     | Expose the header through CORS                                         |
@@ -108,10 +108,13 @@ operator action.
 
 ## The browser stops on a JSON error after enrollment
 
-Stratos does not redirect a failed enrollment back to your app. The browser
-stays on the Stratos origin and shows a JSON body such as
-`{ "error": "EnrollmentDenied" }`. Your app receives no `error` query
-parameter. See [Handling the result](/client/enrollment#handling-the-result).
+When a request carries a verified `redirect_uri`, Stratos returns failures to
+your app with `?stratos_enrolled=false&error=<code>`. The browser stays on the
+Stratos origin with a JSON error such as `{ "error": "InvalidRequest" }` or
+`{ "error": "CallbackError" }` only when no verified `redirect_uri` exists:
+for example, `redirect_uri` was omitted or rejected, or the OAuth `state` was
+missing, expired, or malformed. See
+[Handling the result](/client/enrollment#handling-the-result).
 
 ## Requests go to the PDS instead of Stratos
 

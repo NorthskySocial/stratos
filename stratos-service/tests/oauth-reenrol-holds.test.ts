@@ -69,8 +69,28 @@ describe('re-enrolment never lifts a hold on SQLite', () => {
 
     expect(res.status).toHaveBeenCalledWith(403)
     expect(res.json).toHaveBeenCalledWith(ENROLLMENT_DENIED_BODY)
+    expect(res.redirect).not.toHaveBeenCalled()
     expect(await rowOf(backend, SPIKE_DID)).toEqual(before)
     expect(before?.operatorHold).toBe(true)
+    expectNothingProvisioned(harness)
+  })
+
+  it('redirects an inactive held member with EnrollmentDenied when state carries a verified redirect_uri', async () => {
+    const harness = buildCallbackHarness(backend)
+    await holdByOperator(SPIKE_DID)
+    const before = await rowOf(backend, SPIKE_DID)
+
+    const res = await harness.complete(
+      SPIKE_DID,
+      'https://bebop.example.test/callback',
+    )
+
+    expect(res.redirect).toHaveBeenCalledWith(
+      'https://bebop.example.test/callback?stratos_enrolled=false&error=EnrollmentDenied',
+    )
+    expect(res.status).not.toHaveBeenCalled()
+    expect(res.json).not.toHaveBeenCalled()
+    expect(await rowOf(backend, SPIKE_DID)).toEqual(before)
     expectNothingProvisioned(harness)
   })
 

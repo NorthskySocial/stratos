@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   decodeRoomOAuthState,
   encodeRoomOAuthState,
+  extractRedirectTargetFromState,
   InvalidRoomOAuthStateError,
 } from '../src/oauth/room-oauth-state.js'
 import { buildRoomCatalog } from '../src/oauth/room-catalog.js'
@@ -34,6 +35,8 @@ describe('room OAuth state', () => {
   it.each([
     [null, 'missing'],
     ['not-json', 'malformed'],
+    ['null', 'JSON null'],
+    ['42', 'JSON primitive'],
     [JSON.stringify({ kind: 'wrong-kind' }), 'wrong kind'],
     [
       JSON.stringify({ kind: 'stratos-room-enrollment-v1', roomId: 'bebop' }),
@@ -109,5 +112,62 @@ describe('room OAuth state', () => {
     expect(() => decodeRoomOAuthState(encoded, unavailableCatalog)).toThrow(
       InvalidRoomOAuthStateError,
     )
+  })
+
+  describe('extractRedirectTargetFromState', () => {
+    it('returns a plain verified redirect_uri string unchanged', () => {
+      expect(
+        extractRedirectTargetFromState('https://bebop.example.test/callback'),
+      ).toBe('https://bebop.example.test/callback')
+    })
+
+    it('extracts redirectTo from valid room-state JSON even when the room is not checked', () => {
+      const encoded = encodeRoomOAuthState({
+        roomId: 'removed-room',
+        boundary: 'did:web:stratos.example/removed',
+        redirectTo: 'https://bebop.example.test/callback',
+      })
+
+      expect(extractRedirectTargetFromState(encoded)).toBe(
+        'https://bebop.example.test/callback',
+      )
+    })
+
+    it.each([
+      [null, 'null'],
+      [undefined, 'undefined'],
+      ['', 'empty string'],
+      ['{"kind":"stratos-room-enrollment-v1"', 'malformed room JSON'],
+      [
+        JSON.stringify({
+          kind: 'wrong-kind',
+          redirectTo: 'https://bebop.example.test/callback',
+        }),
+        'wrong kind',
+      ],
+      [
+        JSON.stringify({
+          kind: 'stratos-room-enrollment-v1',
+          redirectTo: '',
+        }),
+        'empty redirectTo',
+      ],
+      [
+        JSON.stringify({
+          kind: 'stratos-room-enrollment-v1',
+          redirectTo: 42,
+        }),
+        'non-string redirectTo',
+      ],
+      [
+        JSON.stringify({
+          kind: 'stratos-room-enrollment-v1',
+          redirectTo: ['https://bebop.example.test/callback'],
+        }),
+        'array redirectTo with positive length',
+      ],
+    ])('returns undefined for %s (%s)', (state, _description) => {
+      expect(extractRedirectTargetFromState(state)).toBeUndefined()
+    })
   })
 })
