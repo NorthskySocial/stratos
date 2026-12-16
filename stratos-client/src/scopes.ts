@@ -13,6 +13,7 @@ export const STRATOS_SCOPES: StratosScopes = {
   getFeed: 'zone.stratos.feedgen.getFeed',
   getBlob: 'zone.stratos.feedgen.getBlob',
   getPosts: 'zone.stratos.feedgen.getPosts',
+  getPostThread: 'zone.stratos.feedgen.getPostThread',
 }
 
 /**
@@ -69,5 +70,6 @@ export const buildStratosScopes = (): string[] => {
     buildRpcScope(STRATOS_SCOPES.getFeed),
     buildRpcScope(STRATOS_SCOPES.getBlob),
     buildRpcScope(STRATOS_SCOPES.getPosts),
+    buildRpcScope(STRATOS_SCOPES.getPostThread),
   ]
 }

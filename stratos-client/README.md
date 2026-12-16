@@ -798,13 +798,14 @@ OAuth metadata and scope selector UI.
 
 ### Required scopes
 
-| Scope                                     | Description                          | Dependency                                    |
-| ----------------------------------------- | ------------------------------------ | --------------------------------------------- |
-| `repo:zone.stratos.actor.enrollment`      | Read/write enrollment records        | None                                          |
-| `repo:zone.stratos.feed.post`             | Read/write Stratos posts             | Requires `repo:zone.stratos.actor.enrollment` |
-| `rpc:zone.stratos.feedgen.getFeed?aud=*`  | Call any feed generator's `getFeed`  | None                                          |
-| `rpc:zone.stratos.feedgen.getBlob?aud=*`  | Read authorized feed attachments     | None                                          |
-| `rpc:zone.stratos.feedgen.getPosts?aud=*` | Call any feed generator's `getPosts` | None                                          |
+| Scope                                          | Description                               | Dependency                                    |
+| ---------------------------------------------- | ----------------------------------------- | --------------------------------------------- |
+| `repo:zone.stratos.actor.enrollment`           | Read/write enrollment records             | None                                          |
+| `repo:zone.stratos.feed.post`                  | Read/write Stratos posts                  | Requires `repo:zone.stratos.actor.enrollment` |
+| `rpc:zone.stratos.feedgen.getFeed?aud=*`       | Call any feed generator's `getFeed`       | None                                          |
+| `rpc:zone.stratos.feedgen.getBlob?aud=*`       | Read authorized feed attachments          | None                                          |
+| `rpc:zone.stratos.feedgen.getPosts?aud=*`      | Call any feed generator's `getPosts`      | None                                          |
+| `rpc:zone.stratos.feedgen.getPostThread?aud=*` | Call any feed generator's `getPostThread` | None                                          |
 
 ### Feed response records
 
@@ -845,6 +846,11 @@ expired, taken-down, or unauthorized posts. Its counts cover every boundary the 
 that holds the post. A like, repost, or reply in a boundary that does not hold the post does not
 count. A member who likes the post in two boundaries counts once.
 
+`zone.stratos.feedgen.getPostThread` accepts one `uri` (in `at://` or `at:space/` form), optional
+`depth` (0–10, default 6), and optional `parentHeight` (0–80, default 80), returning a
+boundary-scoped `threadViewPost` tree across both custody classes. Missing or unauthorized parents
+appear as `#notFoundPost`; unauthorized or taken-down replies are omitted.
+
 ### Scope utilities
 
 ```typescript
@@ -870,7 +876,8 @@ const scopes = buildStratosScopes()
 //     'repo:zone.stratos.feed.post?action=create&action=delete',
 //     'rpc:zone.stratos.feedgen.getFeed?aud=*',
 //     'rpc:zone.stratos.feedgen.getBlob?aud=*',
-//     'rpc:zone.stratos.feedgen.getPosts?aud=*']
+//     'rpc:zone.stratos.feedgen.getPosts?aud=*',
+//     'rpc:zone.stratos.feedgen.getPostThread?aud=*']
 ```
 
 ### OAuth client metadata
@@ -879,7 +886,7 @@ Add scopes to your `oauth-client-metadata.json`:
 
 ```json
 {
-  "scope": "atproto repo:zone.stratos.actor.enrollment repo:zone.stratos.feed.post rpc:zone.stratos.feedgen.getFeed?aud=* rpc:zone.stratos.feedgen.getBlob?aud=* rpc:zone.stratos.feedgen.getPosts?aud=*"
+  "scope": "atproto repo:zone.stratos.actor.enrollment repo:zone.stratos.feed.post rpc:zone.stratos.feedgen.getFeed?aud=* rpc:zone.stratos.feedgen.getBlob?aud=* rpc:zone.stratos.feedgen.getPosts?aud=* rpc:zone.stratos.feedgen.getPostThread?aud=*"
 }
 ```
 

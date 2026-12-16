@@ -243,6 +243,9 @@ pub(super) fn feed_error(error: FeedServiceError) -> Response {
             "UnknownFeed",
             "configured feed was not found",
         ),
+        FeedServiceError::PostNotFound => {
+            xrpc_error(StatusCode::BAD_REQUEST, "NotFound", "post was not found")
+        }
         FeedServiceError::FeedNotReady => xrpc_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "FeedNotReady",

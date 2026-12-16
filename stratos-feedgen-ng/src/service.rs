@@ -8,8 +8,8 @@ use crate::{
     store::{
         ActorEnrollment, ActorPage, ActorSyncState, EncryptedStore, EnrollmentReconciliation,
         FeedPage, FeedPost, InteractionSummary, LabelPageEffects, LabelScopeAlignment,
-        PdsSpaceMember, ProjectionCompaction, StoreError, StoreInterrupt, VerifiedSpaceBase,
-        VerifiedSpaceRecord, VerifiedSpaceTarget,
+        PdsSpaceMember, ProjectionCompaction, StoreError, StoreInterrupt, ThreadData,
+        VerifiedSpaceBase, VerifiedSpaceRecord, VerifiedSpaceTarget,
     },
 };
 use std::collections::BTreeSet;
@@ -34,6 +34,18 @@ pub struct PostsReadRequest<'a> {
     pub viewer: &'a str,
     pub boundaries: &'a [String],
     pub uris: &'a [String],
+    pub authority_expires_at: u64,
+    pub now: u64,
+    pub as_of: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct ThreadReadRequest<'a> {
+    pub viewer: Option<&'a str>,
+    pub boundaries: &'a [String],
+    pub uri: &'a str,
+    pub depth: u16,
+    pub parent_height: u16,
     pub authority_expires_at: u64,
     pub now: u64,
     pub as_of: &'a str,
@@ -431,6 +443,29 @@ impl ProjectionReader {
             summaries.entry(uri).or_default().reply_count = count;
         }
         Ok(Some((token, posts, summaries)))
+    }
+
+    pub fn prepare_thread(
+        &self,
+        request: ThreadReadRequest<'_>,
+    ) -> Result<Option<(ReadToken, Option<ThreadData>)>, StoreError> {
+        let Some(token) = self.admission.begin_boundaries(
+            request.viewer,
+            request.boundaries,
+            request.authority_expires_at,
+            request.now,
+        ) else {
+            return Ok(None);
+        };
+        let data = self.store.load_thread(
+            request.uri,
+            request.boundaries,
+            request.viewer,
+            request.depth,
+            request.parent_height,
+            request.as_of,
+        )?;
+        Ok(Some((token, data)))
     }
     pub fn prepare_blob(
         &self,
