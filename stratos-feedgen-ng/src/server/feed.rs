@@ -5,6 +5,7 @@ struct GetFeedParameters {
     feed: String,
     cursor: Option<String>,
     limit: Option<u16>,
+    filter: Option<String>,
 }
 
 pub(super) async fn get_feed(
@@ -111,6 +112,20 @@ pub(super) async fn get_feed(
             "limit must be between 1 and 100",
         );
     }
+    let filter = match parameters.filter.as_deref() {
+        None | Some("posts_with_replies") => crate::store::FeedFilter::PostsWithReplies,
+        Some("posts_no_replies") => crate::store::FeedFilter::PostsNoReplies,
+        Some(_) => {
+            state
+                .telemetry
+                .record_feed_request(crate::telemetry::FeedRequestOutcome::ExpectedError, None);
+            return xrpc_error(
+                StatusCode::BAD_REQUEST,
+                "InvalidRequest",
+                "feed request parameters are invalid",
+            );
+        }
+    };
     let permit = match Arc::clone(&state.request_permits).try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => {
@@ -155,6 +170,7 @@ pub(super) async fn get_feed(
                     feed_id: &feed_id,
                     cursor: cursor.as_deref(),
                     limit,
+                    filter,
                     now,
                     as_of: &as_of,
                     blob_base_url: &server.config.public_url,
