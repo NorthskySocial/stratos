@@ -109,6 +109,7 @@ fn config() -> FeedgenConfig {
         metrics_export: crate::config::MetricsExportConfig {
             otlp_http_endpoint: None,
         },
+        disabled_collections: crate::config::InteractionPolicy::default(),
     }
 }
 

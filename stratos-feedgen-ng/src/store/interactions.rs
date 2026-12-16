@@ -4,7 +4,7 @@ use super::*;
 const INTERACTION_ROW_OVERHEAD_BYTES: i64 = 64;
 pub(crate) const MAX_SUBJECT_URI_BYTES: usize = 2_048;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum InteractionKind {
     Like,
     Repost,

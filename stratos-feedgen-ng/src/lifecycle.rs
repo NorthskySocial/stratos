@@ -4,8 +4,9 @@ use std::{
 };
 
 use crate::{
-    actor_event::{ActorEventError, parse_actor_commit},
+    actor_event::{ActorEventError, parse_actor_commit_with_policy},
     authorization::{AuthorizationError, ViewerAuthorization, ViewerAuthorizations},
+    config::InteractionPolicy,
     feed_service::{
         FeedQuery, FeedService, FeedServiceError, ViewerAuthorization as FeedViewerAuthorization,
     },
@@ -55,6 +56,7 @@ pub struct ControlLifecycle {
     authority_did: Option<String>,
     telemetry: Arc<FeedTelemetry>,
     labels_caught_up_at: Mutex<Option<Instant>>,
+    interaction_policy: InteractionPolicy,
 }
 
 impl ControlLifecycle {
@@ -115,7 +117,13 @@ impl ControlLifecycle {
             authority_did,
             telemetry,
             labels_caught_up_at: Mutex::new(None),
+            interaction_policy: InteractionPolicy::default(),
         }
+    }
+
+    pub fn with_interaction_policy(mut self, policy: InteractionPolicy) -> Self {
+        self.interaction_policy = policy;
+        self
     }
 
     #[cfg(test)]
@@ -146,7 +154,7 @@ impl ControlLifecycle {
             .current(did, query.now)
             .ok_or(FeedServiceError::AuthorizationUnavailable)?;
         let projection = self.projection.lock().expect("projection lock poisoned");
-        FeedService::new(feeds, &projection).serve_serialized(
+        FeedService::with_policy(feeds, &projection, &self.interaction_policy).serve_serialized(
             FeedViewerAuthorization {
                 did: &authorization.did,
                 boundaries: &authorization.boundaries,
@@ -181,17 +189,18 @@ impl ControlLifecycle {
             .current(did, now)
             .ok_or(FeedServiceError::AuthorizationUnavailable)?;
         let projection = self.projection.lock().expect("projection lock poisoned");
-        FeedService::new(feeds, &projection).serve_posts_serialized(
-            FeedViewerAuthorization {
-                did: &authorization.did,
-                boundaries: &authorization.boundaries,
-                expires_at: authorization.expires_at,
-            },
-            uris,
-            now,
-            as_of,
-            blob_base_url,
-        )
+        FeedService::with_policy(feeds, &projection, &self.interaction_policy)
+            .serve_posts_serialized(
+                FeedViewerAuthorization {
+                    did: &authorization.did,
+                    boundaries: &authorization.boundaries,
+                    expires_at: authorization.expires_at,
+                },
+                uris,
+                now,
+                as_of,
+                blob_base_url,
+            )
     }
 
     pub fn serve_viewer_thread(
@@ -216,14 +225,15 @@ impl ControlLifecycle {
             .current(did, query.now)
             .ok_or(FeedServiceError::AuthorizationUnavailable)?;
         let projection = self.projection.lock().expect("projection lock poisoned");
-        FeedService::new(feeds, &projection).serve_thread_serialized(
-            FeedViewerAuthorization {
-                did: &authorization.did,
-                boundaries: &authorization.boundaries,
-                expires_at: authorization.expires_at,
-            },
-            query,
-        )
+        FeedService::with_policy(feeds, &projection, &self.interaction_policy)
+            .serve_thread_serialized(
+                FeedViewerAuthorization {
+                    did: &authorization.did,
+                    boundaries: &authorization.boundaries,
+                    expires_at: authorization.expires_at,
+                },
+                query,
+            )
     }
 
     pub fn prepare_viewer_blob(
@@ -634,9 +644,15 @@ impl ControlLifecycle {
             return Ok(ActorFrameResult::NotEnrolled);
         };
         let boundaries = state.boundaries.into_iter().collect();
-        let Some(page) =
-            parse_actor_commit(frame, authority_did, actor_did, &boundaries, retained_at)
-                .map_err(ActorFrameError::Event)?
+        let Some(page) = parse_actor_commit_with_policy(
+            frame,
+            authority_did,
+            actor_did,
+            &boundaries,
+            retained_at,
+            &self.interaction_policy,
+        )
+        .map_err(ActorFrameError::Event)?
         else {
             return Ok(ActorFrameResult::Ignored);
         };
@@ -739,13 +755,14 @@ impl ControlLifecycle {
         self.projection
             .lock()
             .expect("projection lock poisoned")
-            .promote_verified_space_repo(
+            .promote_verified_space_repo_with_policy(
                 target,
                 base_rev,
                 commit,
                 change_set,
                 retained_at,
                 observed_at,
+                &self.interaction_policy,
             )
     }
 
@@ -761,7 +778,14 @@ impl ControlLifecycle {
         self.projection
             .lock()
             .expect("projection lock poisoned")
-            .replace_verified_space_repo(target, commit, records, retained_at, observed_at)
+            .replace_verified_space_repo_with_policy(
+                target,
+                commit,
+                records,
+                retained_at,
+                observed_at,
+                &self.interaction_policy,
+            )
     }
 
     pub fn clear_verified_space_repo(

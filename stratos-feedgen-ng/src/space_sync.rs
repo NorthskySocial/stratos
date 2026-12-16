@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::{
+    config::InteractionPolicy,
     identifier::RecordUri,
     store::{InteractionKind, MAX_SUBJECT_URI_BYTES},
 };
@@ -22,11 +23,20 @@ fn has_record_type(value: &Value, collection: &str) -> bool {
         == Some(collection)
 }
 
-/// The collections the projection serves from: posts and the interactions it
-/// counts. A record of any other collection is hashed into the repo's state
-/// and never read again, so its value is not worth holding.
+/// The collections the projection serves from: posts and the enabled
+/// interactions it counts. A record of any other collection is hashed into the
+/// repo's state and never read again, so its value is not worth holding.
+pub(crate) fn is_projected_collection_with_policy(
+    collection: &str,
+    policy: &InteractionPolicy,
+) -> bool {
+    collection == POST_COLLECTION
+        || InteractionKind::from_collection(collection).is_some_and(|kind| policy.allows_kind(kind))
+}
+
+#[cfg(test)]
 pub(crate) fn is_projected_collection(collection: &str) -> bool {
-    collection == POST_COLLECTION || InteractionKind::from_collection(collection).is_some()
+    is_projected_collection_with_policy(collection, &InteractionPolicy::default())
 }
 
 pub(crate) fn is_admitted_record(collection: &str, value: &Value) -> bool {

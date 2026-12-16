@@ -149,7 +149,9 @@ The feed generator reads the whole repo when:
   commit's `data`;
 - the host answers `InvalidCursor` with status 400 to a page request;
 - a poll passes a limit in the table below;
-- a post, like or repost changed with no value in the op.
+- an enabled post, like or repost changed with no value in the op (disabled
+  collections are excluded from projection while still contributing their path
+  and CID to set-hash verification).
 
 Only one whole-repo read runs at a time across all members. After a failed
 whole-repo read, that member has no whole-repo read for 10 minutes
@@ -684,6 +686,7 @@ Every variable the feed generator reads is in this table.
 | `PLC_DIRECTORY_PRIVATE_CIDRS`            | No                        |                               | Private ranges allowed for the PLC directory                |
 | `FEEDGEN_SPACE_SYNC_PRIVATE_HOST_ORIGIN` | No, set with the next one |                               | Exact HTTPS origin of one private PDS                       |
 | `FEEDGEN_SPACE_SYNC_PRIVATE_HOST_CIDRS`  | No, set with the previous |                               | Private ranges allowed for that PDS                         |
+| `FEEDGEN_DISABLED_COLLECTIONS`           | No                        |                               | Comma-separated non-post interaction collections to disable |
 
 The `ephemeral` profile ignores the age and byte variables and uses its fixed
 limits. `FEEDGEN_STAGE_TARGET_MAX_ROWS`, `FEEDGEN_STAGE_GLOBAL_MAX_ROWS`,

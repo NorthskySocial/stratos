@@ -1,5 +1,6 @@
 use crate::{
     admission::{ReadAdmission, ReadToken},
+    config::InteractionPolicy,
     cursor::FeedCursor,
     label_scope::LabelScope,
     moderation_label::LabelPage,
@@ -185,17 +186,41 @@ impl ProjectionReader {
         retained_at: &str,
         observed_at: &str,
     ) -> Result<(), StoreError> {
-        self.store.promote_verified_space_repo(
+        self.promote_verified_space_repo_with_policy(
             target,
             base_rev,
             commit,
             change_set,
             retained_at,
             observed_at,
+            &InteractionPolicy::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn promote_verified_space_repo_with_policy(
+        &mut self,
+        target: &VerifiedSpaceTarget,
+        base_rev: Option<&str>,
+        commit: &MacVerifiedCommit,
+        change_set: &ChangeSet,
+        retained_at: &str,
+        observed_at: &str,
+        policy: &InteractionPolicy,
+    ) -> Result<(), StoreError> {
+        self.store.promote_verified_space_repo_with_policy(
+            target,
+            base_rev,
+            commit,
+            change_set,
+            retained_at,
+            observed_at,
+            policy,
         )?;
         self.admission.invalidate_boundary(&target.boundary);
         Ok(())
     }
+
     pub fn replace_verified_space_repo(
         &mut self,
         target: &VerifiedSpaceTarget,
@@ -204,12 +229,32 @@ impl ProjectionReader {
         retained_at: &str,
         observed_at: &str,
     ) -> Result<(), StoreError> {
-        self.store.replace_verified_space_repo(
+        self.replace_verified_space_repo_with_policy(
             target,
             commit,
             records,
             retained_at,
             observed_at,
+            &InteractionPolicy::default(),
+        )
+    }
+
+    pub fn replace_verified_space_repo_with_policy(
+        &mut self,
+        target: &VerifiedSpaceTarget,
+        commit: &MacVerifiedCommit,
+        records: &[VerifiedSpaceRecord],
+        retained_at: &str,
+        observed_at: &str,
+        policy: &InteractionPolicy,
+    ) -> Result<(), StoreError> {
+        self.store.replace_verified_space_repo_with_policy(
+            target,
+            commit,
+            records,
+            retained_at,
+            observed_at,
+            policy,
         )?;
         self.admission.invalidate_boundary(&target.boundary);
         Ok(())
@@ -511,6 +556,10 @@ impl ProjectionReader {
 
     pub(crate) fn served_posts(&self, boundary: &str, as_of: &str) -> Vec<(String, String)> {
         self.store.served_posts(boundary, as_of)
+    }
+
+    pub(crate) fn space_repo_records(&self) -> Vec<(String, String, String)> {
+        self.store.space_repo_records()
     }
 
     pub(crate) fn rewrite_stored_space_generation(
