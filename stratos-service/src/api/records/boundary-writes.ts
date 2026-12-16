@@ -47,6 +47,7 @@ import {
 import { assertCollectionGranted } from './scope-check.js'
 import { ensureActorStoreExists } from './util.js'
 import {
+  assertCollectionEnabled,
   assertCollectionInHostedSpaceType,
   assertSubjectWellFormed,
   authorizeBoundary,
@@ -216,6 +217,12 @@ async function runBoundaryWrites(
   ctx.writeRateLimiter.assertWriteAllowed(callerDid, writes.length)
   for (const write of writes) {
     assertCollectionInHostedSpaceType(write.collection)
+    if (write.kind !== 'delete') {
+      assertCollectionEnabled(
+        write.collection,
+        ctx.cfg.stratos.disabledCollections,
+      )
+    }
   }
   const keyed = assignRecordKeys(writes)
   assertNoDuplicateKeys(keyed, callerDid)

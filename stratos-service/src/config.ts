@@ -20,6 +20,7 @@ import {
   type SpaceAppAccessConfig,
 } from './features/space-credential/app-access.js'
 import { loadRoomCatalog, type RoomCatalog } from './oauth/room-catalog.js'
+import { HOSTED_SPACE_COLLECTIONS } from './shared/space-type-registry.js'
 
 /**
  * A boolean environment variable.
@@ -64,6 +65,7 @@ const envSchema = z
     // Stratos namespace config
     STRATOS_ALLOWED_DOMAINS: commaListSchema,
     STRATOS_AUTO_ENROLL_DOMAINS: commaListSchema,
+    STRATOS_DISABLED_COLLECTIONS: commaListSchema,
     /** Deployment-owned YAML or JSON catalogue for public-alpha rooms. */
     STRATOS_ROOM_CATALOG_FILE: z
       .string()
@@ -348,6 +350,7 @@ export interface StratosServiceConfig {
     spaceAppAccess: SpaceAppAccessConfig
     /** External-client JWKS cache TTL (ms) for client-attestation resolution. */
     clientJwksCacheTtlMs: number
+    disabledCollections?: readonly string[]
   }
   enrollment: {
     mode: ENROLLMENT_MODE
@@ -689,6 +692,27 @@ function loadConfiguredRoomCatalog(
   return loadRoomCatalog(env.STRATOS_ROOM_CATALOG_FILE, allowedBoundaries)
 }
 
+const POST_COLLECTION = 'zone.stratos.feed.post'
+
+export function parseDisabledCollections(raw: readonly string[]): string[] {
+  const disableable = HOSTED_SPACE_COLLECTIONS.filter(
+    (collection) => collection !== POST_COLLECTION,
+  )
+  const seen = new Set<string>()
+  for (const collection of raw) {
+    if (collection === POST_COLLECTION) {
+      throw new Error(`${POST_COLLECTION} cannot be disabled`)
+    }
+    if (!HOSTED_SPACE_COLLECTIONS.includes(collection)) {
+      throw new Error(
+        `STRATOS_DISABLED_COLLECTIONS contains unknown collection "${collection}". Disableable collections: ${disableable.join(', ')}`,
+      )
+    }
+    seen.add(collection)
+  }
+  return [...seen]
+}
+
 export function envToConfig(env: Env): StratosServiceConfig {
   const publicUrl = derivePublicUrl(env)
   const serviceDid = deriveServiceDid(env, publicUrl)
@@ -738,6 +762,9 @@ export function envToConfig(env: Env): StratosServiceConfig {
         env.STRATOS_SPACE_HTTP_CREDENTIAL_TTL_SECONDS,
       spaceAppAccess: loadSpaceAppAccess(env, serviceDid),
       clientJwksCacheTtlMs: env.STRATOS_CLIENT_JWKS_CACHE_TTL_MS,
+      disabledCollections: parseDisabledCollections(
+        env.STRATOS_DISABLED_COLLECTIONS,
+      ),
     },
     enrollment: {
       mode: env.STRATOS_ENROLLMENT_MODE,

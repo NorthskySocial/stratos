@@ -98,6 +98,23 @@ reserved boundary is missing or inactive in the database.
 A record carries exactly one boundary. Stratos rejects a write with zero
 boundaries or more than one with `InvalidDomainCount`.
 
+### Disabled collections
+
+```bash
+STRATOS_DISABLED_COLLECTIONS="app.bsky.feed.repost"
+```
+
+`STRATOS_DISABLED_COLLECTIONS` accepts a comma-separated list of non-post
+interaction collections (`app.bsky.feed.like`, `app.bsky.feed.repost`).
+`zone.stratos.feed.post` and unknown NSIDs fail startup. When a collection is
+disabled, `stratos-service` refuses `create`, `put`, and `update` writes for
+it with `InvalidCollection`, while still allowing `delete` of pre-existing
+records.
+
+For mixed-mode custody, set `FEEDGEN_DISABLED_COLLECTIONS` on `stratos-feedgen-ng`
+to the same value so `pds`-custody writes to that collection are ignored on
+ingest and pre-existing rows are suppressed on reads.
+
 ## Service enrollments
 
 A service enrollment gives a downstream service, such as the feed generator,
