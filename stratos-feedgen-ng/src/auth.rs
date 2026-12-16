@@ -138,6 +138,16 @@ where
         .await
     }
 
+    pub async fn verify_moderation_authorization(
+        &self,
+        authorization: Option<&str>,
+        expected_lxm: &str,
+        now: u64,
+    ) -> Result<VerifiedFeedRequest, AuthError> {
+        self.verify_with_lxm_check(authorization, now, |lxm| lxm == Some(expected_lxm))
+            .await
+    }
+
     async fn verify_with_lxm_check(
         &self,
         authorization: Option<&str>,
@@ -664,6 +674,50 @@ mod tests {
             .unwrap();
         assert_eq!(verified.viewer_did, USER_DID);
         assert_eq!(verified.lxm, "zone.stratos.feedgen.getPosts");
+        assert_eq!(verifier.resolver.calls.lock().unwrap().as_slice(), [false]);
+    }
+
+    #[tokio::test]
+    async fn verify_moderation_authorization_isolates_moderation_lxm_from_allowed_lxms() {
+        let key = p256_key();
+        let did_key = p256_did_key(&key);
+        let verifier = verifier(did_key.clone(), did_key);
+        let mod_lxm = "zone.stratos.feedgen.getModerationPostThread";
+
+        let wrong_lxm = p256_token(&key, FEEDGEN_DID, Some(GET_FEED), NOW + 60, None);
+        assert_eq!(
+            verifier
+                .verify_moderation_authorization(Some(&format!("Bearer {wrong_lxm}")), mod_lxm, NOW)
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert!(verifier.resolver.calls.lock().unwrap().is_empty());
+
+        let mod_token = p256_token(&key, FEEDGEN_DID, Some(mod_lxm), NOW + 60, None);
+        // A moderation token must be rejected by viewer endpoints.
+        assert_eq!(
+            verifier
+                .verify_authorization(Some(&format!("Bearer {mod_token}")), NOW)
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert_eq!(
+            verifier
+                .verify_method_authorization(Some(&format!("Bearer {mod_token}")), GET_FEED, NOW)
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert!(verifier.resolver.calls.lock().unwrap().is_empty());
+
+        let verified = verifier
+            .verify_moderation_authorization(Some(&format!("Bearer {mod_token}")), mod_lxm, NOW)
+            .await
+            .unwrap();
+        assert_eq!(verified.viewer_did, USER_DID);
+        assert_eq!(verified.lxm, mod_lxm);
         assert_eq!(verifier.resolver.calls.lock().unwrap().as_slice(), [false]);
     }
 }

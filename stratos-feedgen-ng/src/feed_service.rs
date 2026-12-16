@@ -357,6 +357,47 @@ impl<'a> FeedService<'a> {
             .ok_or(FeedServiceError::FeedNotReady)
     }
 
+    pub(crate) fn serve_moderation_thread_serialized(
+        &self,
+        query: ThreadQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let blob_urls = BlobUrlBuilder::new(query.blob_base_url)?;
+        let mut allowed_boundaries: Vec<String> = self
+            .feeds
+            .list()
+            .map(|feed| feed.boundary.clone())
+            .collect();
+        allowed_boundaries.sort_unstable();
+        allowed_boundaries.dedup();
+        let Some((token, maybe_data)) = self
+            .reader
+            .prepare_thread(ThreadReadRequest {
+                viewer: None,
+                boundaries: &allowed_boundaries,
+                uri: query.uri,
+                depth: query.depth,
+                parent_height: query.parent_height,
+                authority_expires_at: query.now.saturating_add(60),
+                now: query.now,
+                as_of: query.as_of,
+            })
+            .map_err(FeedServiceError::Store)?
+        else {
+            return Err(FeedServiceError::FeedNotReady);
+        };
+        let Some(data) = maybe_data else {
+            return Err(FeedServiceError::PostNotFound);
+        };
+        let response =
+            assemble_thread_response(data, &allowed_boundaries, &blob_urls, self.policy)?;
+        let bytes =
+            serde_json::to_vec(&response).map_err(|_| FeedServiceError::InvalidProjection)?;
+        self.reader
+            .release(token, bytes, query.now)
+            .map(|bytes| (bytes, 1))
+            .ok_or(FeedServiceError::FeedNotReady)
+    }
+
     fn prepare(
         &self,
         authorization: ViewerAuthorization<'_>,

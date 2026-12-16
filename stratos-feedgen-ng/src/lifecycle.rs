@@ -236,6 +236,25 @@ impl ControlLifecycle {
             )
     }
 
+    pub fn serve_moderation_thread(
+        &self,
+        feeds: &FeedRegistry,
+        query: crate::feed_service::ThreadQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let _transition = self.transition.lock().expect("lifecycle lock poisoned");
+        if !self
+            .readiness
+            .lock()
+            .expect("readiness lock poisoned")
+            .is_ready()
+        {
+            return Err(FeedServiceError::FeedNotReady);
+        }
+        let projection = self.projection.lock().expect("projection lock poisoned");
+        FeedService::with_policy(feeds, &projection, &self.interaction_policy)
+            .serve_moderation_thread_serialized(query)
+    }
+
     pub fn prepare_viewer_blob(
         &self,
         did: &str,

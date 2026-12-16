@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     env,
     path::{Path, PathBuf},
     time::Duration,
@@ -88,6 +89,7 @@ pub struct FeedgenConfig {
     pub actor_max_connections: u16,
     pub metrics_export: MetricsExportConfig,
     pub disabled_collections: InteractionPolicy,
+    pub moderation_service_dids: BTreeSet<String>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -103,6 +105,7 @@ pub enum ConfigError {
     InvalidActorConnectionLimit,
     InvalidMetricsExportEndpoint,
     InvalidDisabledCollections,
+    InvalidModerationServiceDids,
 }
 
 impl std::fmt::Display for ConfigError {
@@ -136,6 +139,9 @@ impl std::fmt::Display for ConfigError {
             }
             Self::InvalidDisabledCollections => {
                 formatter.write_str("invalid FEEDGEN_DISABLED_COLLECTIONS configuration")
+            }
+            Self::InvalidModerationServiceDids => {
+                formatter.write_str("invalid FEEDGEN_MODERATION_SERVICE_DIDS configuration")
             }
         }
     }
@@ -192,6 +198,8 @@ impl FeedgenConfig {
         };
         config.disabled_collections =
             parse_disabled_collections(env::var("FEEDGEN_DISABLED_COLLECTIONS").ok())?;
+        config.moderation_service_dids =
+            parse_moderation_service_dids(env::var("FEEDGEN_MODERATION_SERVICE_DIDS").ok())?;
         Ok(config)
     }
 
@@ -281,6 +289,7 @@ impl FeedgenConfig {
                 otlp_http_endpoint: None,
             },
             disabled_collections: InteractionPolicy::default(),
+            moderation_service_dids: BTreeSet::new(),
         })
     }
 }
@@ -472,6 +481,23 @@ fn parse_disabled_collections(value: Option<String>) -> Result<InteractionPolicy
         disabled.insert(kind);
     }
     Ok(InteractionPolicy::new(disabled))
+}
+
+fn parse_moderation_service_dids(value: Option<String>) -> Result<BTreeSet<String>, ConfigError> {
+    let Some(value) = value else {
+        return Ok(BTreeSet::new());
+    };
+    let mut dids = BTreeSet::new();
+    for entry in value.split(',') {
+        let token = entry.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let did = crate::identifier::Did::parse(token)
+            .map_err(|_| ConfigError::InvalidModerationServiceDids)?;
+        dids.insert(did.as_str().to_owned());
+    }
+    Ok(dids)
 }
 
 fn parse_storage(
@@ -922,6 +948,43 @@ mod tests {
             assert_eq!(
                 super::parse_disabled_collections(Some(invalid.to_owned())),
                 Err(ConfigError::InvalidDisabledCollections),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn moderation_service_dids_default_to_empty_and_validate_dids() {
+        assert!(
+            super::parse_moderation_service_dids(None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            super::parse_moderation_service_dids(Some(" , , ".to_owned()))
+                .unwrap()
+                .is_empty()
+        );
+        let parsed = super::parse_moderation_service_dids(Some(
+            " did:plc:spikespiegel , did:web:coop.roost.test , ".to_owned(),
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            std::collections::BTreeSet::from([
+                "did:plc:spikespiegel".to_owned(),
+                "did:web:coop.roost.test".to_owned(),
+            ])
+        );
+        for invalid in [
+            "not-a-did",
+            "did:plc:spikespiegel, invalid",
+            "did:UPPER:abc",
+            "did:web:",
+        ] {
+            assert_eq!(
+                super::parse_moderation_service_dids(Some(invalid.to_owned())),
+                Err(ConfigError::InvalidModerationServiceDids),
                 "{invalid}"
             );
         }

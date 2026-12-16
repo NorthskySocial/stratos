@@ -791,7 +791,10 @@
       "promptSection": "base",
       "surface": "Moderation record subject parser",
       "ownership": "production-owned",
-      "paths": ["stratos-core/src/moderation/domain.ts"],
+      "paths": [
+        "stratos-core/src/moderation/domain.ts",
+        "stratos-service/src/features/moderation/read-handler.ts"
+      ],
       "workstream": "canonical-uri",
       "status": "done",
       "decision": "parseRecordSubject takes the space branch when the string starts with at:space/ and parses it with the core record parser, so a malformed new-form subject is refused as an invalid subject with the parser's code; every other string goes to parseHostedRecordUri, which requires at://, exactly three parts, a DID authority, an NSID collection and a record key. A subject in the earlier spelling has more parts and is refused as an invalid subject. Nothing detects or converts it.",
@@ -1242,6 +1245,7 @@
       "ownership": "production-owned",
       "paths": [
         "stratos-feedgen-ng/src/store/read.rs",
+        "stratos-feedgen-ng/src/server/moderation.rs",
         "stratos-feedgen-ng/src/server/posts.rs",
         "stratos-feedgen-ng/src/server/thread.rs"
       ],
@@ -1279,6 +1283,8 @@
         "lexicons/zone/stratos/feedgen/getBlob.json",
         "lexicons/zone/stratos/feedgen/getPosts.json",
         "lexicons/zone/stratos/feedgen/getPostThread.json",
+        "lexicons/zone/stratos/feedgen/getModerationPostThread.json",
+        "lexicons/zone/stratos/moderation/getRecord.json",
         "stratos-core/src/lexicons/vendored/com/atproto/repo/strongRef.json",
         "stratos-core/src/lexicons/vendored/app/bsky/embed/record.json",
         "stratos-core/src/lexicons/vendored/app/bsky/feed/like.json",

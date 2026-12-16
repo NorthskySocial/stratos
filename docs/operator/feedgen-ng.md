@@ -326,6 +326,28 @@ stored answer at once.
 The viewer reads a feed only when they hold that feed's boundary. Each
 returned post lists only the boundaries the viewer also holds.
 
+### Moderation thread reads
+
+Allowlisted moderation services inspect live mixed-custody threads via
+`zone.stratos.feedgen.getModerationPostThread`:
+
+- Set `FEEDGEN_MODERATION_SERVICE_DIDS` to a comma-separated list of allowed
+  moderation service DIDs. The default is empty, which fails closed with `401
+AuthRequired` for every caller.
+- The endpoint verifies a Bearer service-auth JWT with `aud` equal to
+  `FEEDGEN_SERVICE_DID`, `lxm` equal to
+  `zone.stratos.feedgen.getModerationPostThread`, and `iss` in
+  `FEEDGEN_MODERATION_SERVICE_DIDS`. Every rejection returns uniform `401
+AuthRequired`. Moderation tokens are isolated from viewer endpoints
+  (`getFeed`, `getBlob`, `getPosts`, `getPostThread`) and vice versa.
+- Returns live `at://` and `at:space/` posts across all served boundaries with
+  authority-derived `boundaries` and an empty `viewer` object.
+- Omits taken-down or expired posts (since feedgen hard-deletes posts on
+  takedown) and does not serve `pds`-custody blobs. Moderation services should
+  snapshot live content before issuing `!takedown` and read taken-down
+  `stratos`-custody records and blobs from `stratos-service` via
+  `zone.stratos.moderation.getRecord` and `zone.stratos.moderation.getBlob`.
+
 ## Storage profiles
 
 ::: danger The default profile keeps nothing
@@ -687,6 +709,7 @@ Every variable the feed generator reads is in this table.
 | `FEEDGEN_SPACE_SYNC_PRIVATE_HOST_ORIGIN` | No, set with the next one |                               | Exact HTTPS origin of one private PDS                       |
 | `FEEDGEN_SPACE_SYNC_PRIVATE_HOST_CIDRS`  | No, set with the previous |                               | Private ranges allowed for that PDS                         |
 | `FEEDGEN_DISABLED_COLLECTIONS`           | No                        |                               | Comma-separated non-post interaction collections to disable |
+| `FEEDGEN_MODERATION_SERVICE_DIDS`        | No                        |                               | Comma-separated DIDs allowed on `getModerationPostThread`   |
 
 The `ephemeral` profile ignores the age and byte variables and uses its fixed
 limits. `FEEDGEN_STAGE_TARGET_MAX_ROWS`, `FEEDGEN_STAGE_GLOBAL_MAX_ROWS`,
