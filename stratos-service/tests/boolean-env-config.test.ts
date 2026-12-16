@@ -66,4 +66,29 @@ describe('boolean environment variables', () => {
     expect(() => parseEnv()).toThrow('exit')
     expect(exit).toHaveBeenCalledWith(1)
   })
+
+  it('defaults STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS to false and parses true/false', () => {
+    setEnv({})
+    expect(envToConfig(parseEnv()).stratos.allowPublicQuoteEmbeds).toBe(false)
+
+    setEnv({ STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS: 'true' })
+    expect(envToConfig(parseEnv()).stratos.allowPublicQuoteEmbeds).toBe(true)
+
+    setEnv({ STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS: 'false' })
+    expect(envToConfig(parseEnv()).stratos.allowPublicQuoteEmbeds).toBe(false)
+  })
+
+  it.each(['1', 'yes'])(
+    'refuses STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS=%s',
+    (invalid) => {
+      setEnv({ STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS: invalid })
+      const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+        throw new Error('exit')
+      }) as never)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      expect(() => parseEnv()).toThrow('exit')
+      expect(exit).toHaveBeenCalledWith(1)
+    },
+  )
 })

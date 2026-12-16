@@ -1,6 +1,9 @@
 import { StratosValidationError } from '../types.js'
 import { BaseValidator, type RepoRecord } from './base.js'
-import { isBskyUri, isStratosUri } from './post-rules.js'
+import {
+  assertStratosEmbedAllowed,
+  isStratosUri,
+} from './post-rules.js'
 
 interface ReplyRef {
   root?: { uri?: unknown }
@@ -90,24 +93,31 @@ export class PostValidator extends BaseValidator {
    * @private
    */
   private assertNoCrossNamespaceEmbed(embed: unknown, namespace: string): void {
-    if (!embed || typeof embed !== 'object') return
-    const e = embed as { record?: { uri?: string }; images?: unknown[] }
-
-    const embeddedUri = e.record?.uri
-    if (embeddedUri) {
-      // Same answer as the post rule, which is the check the service runs.
-      if (namespace === 'stratos' && isBskyUri(embeddedUri)) {
+    if (namespace === 'stratos') {
+      try {
+        assertStratosEmbedAllowed(
+          embed,
+          this.config.allowPublicQuoteEmbeds
+            ? 'allow-public-records'
+            : 'stratos-only',
+        )
+      } catch {
         throw new StratosValidationError(
           'Stratos records cannot embed non-Stratos content',
           'CrossNamespaceEmbed',
         )
       }
-      if (namespace === 'bsky' && isStratosUri(embeddedUri)) {
-        throw new StratosValidationError(
-          'Non-Stratos records cannot embed Stratos content',
-          'CrossNamespaceEmbed',
-        )
-      }
+      return
+    }
+
+    if (!embed || typeof embed !== 'object') return
+    const e = embed as { record?: { uri?: string }; images?: unknown[] }
+    const embeddedUri = e.record?.uri
+    if (embeddedUri && namespace === 'bsky' && isStratosUri(embeddedUri)) {
+      throw new StratosValidationError(
+        'Non-Stratos records cannot embed Stratos content',
+        'CrossNamespaceEmbed',
+      )
     }
   }
 }
