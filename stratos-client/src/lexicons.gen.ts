@@ -1771,6 +1771,63 @@ export const stratosLexicons: LexiconDoc[] = [
 },
 {
   "lexicon": 1,
+  "id": "zone.stratos.feedgen.getModerationPostThread",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Fetch a live post thread across all served boundaries for moderation inspection. Allowlisted moderation services only.",
+      "parameters": {
+        "type": "params",
+        "required": ["uri"],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Record URI in at:// or at:space/ form."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 6
+          },
+          "parentHeight": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 80,
+            "default": 80
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["thread"],
+          "properties": {
+            "thread": {
+              "type": "union",
+              "refs": [
+                "zone.stratos.feedgen.getPostThread#threadViewPost",
+                "zone.stratos.feedgen.getPostThread#notFoundPost"
+              ]
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotFound"
+        },
+        {
+          "name": "FeedNotReady"
+        }
+      ]
+    }
+  }
+},
+{
+  "lexicon": 1,
   "id": "zone.stratos.feedgen.getPostThread",
   "defs": {
     "main": {
@@ -2153,6 +2210,113 @@ export const stratosLexicons: LexiconDoc[] = [
           "description": "The DID of the account."
         }
       }
+    }
+  }
+},
+{
+  "lexicon": 1,
+  "id": "zone.stratos.moderation.getBlob",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Read a Stratos-hosted blob for moderation inspection, including blobs on taken-down records and accounts. Allowlisted moderation services only.",
+      "parameters": {
+        "type": "params",
+        "required": ["did", "cid"],
+        "properties": {
+          "did": {
+            "type": "string",
+            "format": "did"
+          },
+          "cid": {
+            "type": "string",
+            "format": "cid"
+          }
+        }
+      },
+      "output": {
+        "encoding": "*/*"
+      },
+      "errors": [
+        {
+          "name": "RepoNotFound"
+        },
+        {
+          "name": "BlobNotFound"
+        }
+      ]
+    }
+  }
+},
+{
+  "lexicon": 1,
+  "id": "zone.stratos.moderation.getRecord",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Read a Stratos-hosted record for moderation inspection, including taken-down records and accounts. Allowlisted moderation services only.",
+      "parameters": {
+        "type": "params",
+        "required": ["uri"],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Record URI in at:// or at:space/ form. Only at:// Stratos-hosted records are served; at:space/ returns UnsupportedCustody."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "uri",
+            "cid",
+            "value",
+            "boundaries",
+            "indexedAt",
+            "takenDown"
+          ],
+          "properties": {
+            "uri": {
+              "type": "string",
+              "format": "at-uri"
+            },
+            "cid": {
+              "type": "string",
+              "format": "cid"
+            },
+            "value": {
+              "type": "unknown"
+            },
+            "boundaries": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "indexedAt": {
+              "type": "string",
+              "format": "datetime"
+            },
+            "takenDown": {
+              "type": "boolean"
+            },
+            "takedownRef": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "RecordNotFound"
+        },
+        {
+          "name": "UnsupportedCustody"
+        }
+      ]
     }
   }
 },

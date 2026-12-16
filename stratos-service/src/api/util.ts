@@ -117,7 +117,14 @@ function handleRequestError(
  */
 const UNLOGGED_PARAMS: ReadonlySet<string> = new Set(['subjects'])
 
-function loggableParams(params: HandlerParams): HandlerParams {
+function loggableParams(method: string, params: HandlerParams): HandlerParams {
+  // Moderation read params identify the account, record, or blob under review.
+  if (
+    method === 'zone.stratos.moderation.getRecord' ||
+    method === 'zone.stratos.moderation.getBlob'
+  ) {
+    return {}
+  }
   return Object.fromEntries(
     Object.entries(params).filter(([name]) => !UNLOGGED_PARAMS.has(name)),
   )
@@ -139,7 +146,7 @@ function logRequestStart(
   },
 ): void {
   ctx.logger?.debug(
-    { ...logInfo, params: loggableParams(logInfo.params) },
+    { ...logInfo, params: loggableParams(logInfo.method, logInfo.params) },
     'handling request',
   )
 }

@@ -110,6 +110,7 @@ fn config() -> FeedgenConfig {
             otlp_http_endpoint: None,
         },
         disabled_collections: crate::config::InteractionPolicy::default(),
+        moderation_service_dids: std::collections::BTreeSet::new(),
     }
 }
 
@@ -1814,4 +1815,572 @@ async fn get_post_thread_validates_params_hides_missing_posts_and_checks_lxm() {
     let wrong_body: serde_json::Value =
         serde_json::from_slice(&wrong_lxm.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(wrong_body["error"], "BadJwtLexiconMethod");
+}
+
+struct MultiIssuerResolver(std::collections::HashMap<String, String>);
+
+#[async_trait]
+impl IdentityKeyResolver for MultiIssuerResolver {
+    async fn resolve_atproto_key(
+        &self,
+        did: &str,
+        _force_refresh: bool,
+    ) -> Result<String, IdentityResolutionError> {
+        self.0
+            .get(did)
+            .cloned()
+            .ok_or(IdentityResolutionError::NotFound)
+    }
+}
+
+fn jwt_for_issuer(issuer: &str, key: &SigningKey, expires_at: u64, method: &str) -> String {
+    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256","typ":"JWT"}"#);
+    let claims = URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(&serde_json::json!({
+            "iss": issuer,
+            "aud": "did:web:feedgen.example.test",
+            "exp": expires_at,
+            "lxm": method,
+        }))
+        .unwrap(),
+    );
+    let signed = format!("{header}.{claims}");
+    let signature: p256::ecdsa::Signature = key.sign(signed.as_bytes());
+    format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+}
+
+#[tokio::test]
+async fn get_moderation_post_thread_serves_mixed_custody_across_served_boundaries() {
+    use crate::{
+        readiness::ReconciliationOutcome,
+        space_mac::MacVerifiedCommit,
+        space_record::{encode_record, record_cid},
+        space_set_hash::{RecordPath, SetHashState, set_hash_element},
+        store::{PdsSpaceMember, VerifiedSpaceRecord, VerifiedSpaceTarget},
+    };
+
+    let boundary_bebop = "did:web:stratos.example.test/bebop";
+    let boundary_syndicate = "did:web:stratos.example.test/red-dragon";
+    let space_syndicate =
+        "at:space/did:web:stratos.example.test/zone.stratos.space.feed/red-dragon";
+    let mod_did = "did:web:coop.roost.test";
+    let mod_key = SigningKey::from_bytes((&[17_u8; 32]).into()).unwrap();
+    let member_key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60;
+
+    let root_uri = "at://did:plc:spike/zone.stratos.feed.post/jupiter-jazz";
+    let space_reply_uri =
+        format!("{space_syndicate}/did:plc:vicious/zone.stratos.feed.post/sympathy");
+    let leaf_uri = "at://did:plc:spike/zone.stratos.feed.post/real-folk";
+    let blob_cid_val = blob_cid(b"bebop-moderation-attachment");
+
+    let readiness = Arc::new(Mutex::new(FeedReadinessGate::default()));
+    let mut store = EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap();
+    store
+        .apply_actor_page(ActorPage {
+            authority_did: "did:web:stratos.example.test".to_owned(),
+            actor_did: "did:plc:spike".to_owned(),
+            sequence: 1,
+            upserts: vec![
+                ProjectionPost {
+                    uri: root_uri.to_owned(),
+                    author_did: "did:plc:spike".to_owned(),
+                    cid: "bafyroot".to_owned(),
+                    sort_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                    indexed_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                    retained_at: "2998-04-04T00:00:00.000Z".to_owned(),
+                    record_json: br#"{"$type":"zone.stratos.feed.post","text":"Root"}"#.to_vec(),
+                    blob_refs_json: serde_json::to_vec(&serde_json::json!([
+                        { "cid": blob_cid_val, "mimeType": "image/png" }
+                    ]))
+                    .unwrap(),
+                    boundaries: vec![boundary_bebop.to_owned()],
+                },
+                ProjectionPost {
+                    uri: leaf_uri.to_owned(),
+                    author_did: "did:plc:spike".to_owned(),
+                    cid: "bafyleaf".to_owned(),
+                    sort_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                    indexed_at: "1998-04-03T00:00:03.000Z".to_owned(),
+                    retained_at: "2998-04-04T00:00:00.000Z".to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Leaf",
+                        "reply": {
+                            "parent": { "uri": space_reply_uri, "cid": "bafyspace" },
+                            "root": { "uri": root_uri, "cid": "bafyroot" }
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![boundary_bebop.to_owned()],
+                },
+            ],
+            deletes: Vec::new(),
+            updated_at: "1998-04-03T00:00:03.000Z".to_owned(),
+            interactions: crate::store::InteractionChanges::default(),
+        })
+        .unwrap();
+
+    let lifecycle = Arc::new(
+        ControlLifecycle::for_authority(
+            ProjectionReader::new(store),
+            Arc::clone(&readiness),
+            "did:web:stratos.example.test",
+        )
+        .unwrap(),
+    );
+    lifecycle
+        .replace_pds_space_members(
+            boundary_syndicate,
+            vec![PdsSpaceMember {
+                did: "did:plc:vicious".to_owned(),
+            }],
+            "1998-04-03T00:00:00.000Z",
+        )
+        .unwrap();
+    let mut state = SetHashState::empty();
+    let path = RecordPath::parse("zone.stratos.feed.post", "sympathy").unwrap();
+    let value = serde_json::json!({
+        "$type": "zone.stratos.feed.post",
+        "text": "Syndicate space reply",
+        "createdAt": "1998-04-03T00:00:02.000Z",
+        "reply": {
+            "parent": { "uri": root_uri, "cid": "bafyroot" },
+            "root": { "uri": root_uri, "cid": "bafyroot" }
+        }
+    });
+    let cid = record_cid(&encode_record(&value).unwrap());
+    state.add(&set_hash_element(&path, &cid));
+    let target = VerifiedSpaceTarget {
+        boundary: boundary_syndicate.to_owned(),
+        space_uri: space_syndicate.to_owned(),
+        actor_did: "did:plc:vicious".to_owned(),
+        host: "https://pds.example.test".to_owned(),
+        generation: lifecycle
+            .pds_member_generation(boundary_syndicate, "did:plc:vicious")
+            .unwrap()
+            .unwrap(),
+    };
+    let commit = MacVerifiedCommit::for_tests(
+        "did:plc:vicious",
+        space_syndicate,
+        "3jzfcijpj2z2b",
+        state.digest(),
+    );
+    lifecycle
+        .replace_verified_space_repo(
+            &target,
+            &commit,
+            &[VerifiedSpaceRecord {
+                path,
+                cid,
+                value: Some(value),
+            }],
+            "2998-04-04T00:00:00.000Z",
+            "1998-04-03T00:00:02.000Z",
+        )
+        .unwrap();
+    // Only enroll a regular member in boundary_bebop; moderation DID has NO viewer enrollment.
+    lifecycle
+        .apply_viewer_authorization(
+            crate::authorization::ViewerAuthorization {
+                did: "did:plc:faye".to_owned(),
+                boundaries: vec![boundary_bebop.to_owned()],
+                expires_at: u64::MAX,
+            },
+            1,
+        )
+        .unwrap();
+    lifecycle.session_established();
+    lifecycle.mark_labels_current();
+    let generation = lifecycle.begin_reconciliation();
+    assert!(lifecycle.complete_reconciliation(
+        generation,
+        ReconciliationOutcome {
+            errors: 0,
+            truncated: false,
+        },
+    ));
+
+    let feeds = FeedRegistry::new([
+        FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: boundary_bebop.to_owned(),
+            display_name: Some("Bebop".to_owned()),
+            description: None,
+        },
+        FeedDescription {
+            id: "red-dragon".to_owned(),
+            boundary: boundary_syndicate.to_owned(),
+            display_name: Some("Red Dragon".to_owned()),
+            description: None,
+        },
+    ])
+    .unwrap();
+    let mut cfg = config();
+    cfg.moderation_service_dids = std::collections::BTreeSet::from([mod_did.to_owned()]);
+    let resolver: Arc<dyn IdentityKeyResolver> =
+        Arc::new(MultiIssuerResolver(std::collections::HashMap::from([
+            (mod_did.to_owned(), did_key(&mod_key)),
+            ("did:plc:faye".to_owned(), did_key(&member_key)),
+        ])));
+    let verifier = FeedRequestVerifier::new(
+        "did:web:feedgen.example.test",
+        [
+            "zone.stratos.feedgen.getFeed".to_owned(),
+            "zone.stratos.feedgen.getBlob".to_owned(),
+            "zone.stratos.feedgen.getPosts".to_owned(),
+            "zone.stratos.feedgen.getPostThread".to_owned(),
+        ],
+        resolver,
+    );
+    let blobs = Arc::new(
+        BlobService::new(
+            Arc::new(Mutex::new(
+                BlobCache::new(1024, Duration::from_secs(60)).unwrap(),
+            )),
+            Arc::new(StaticBlobUpstream(b"space cowboy".to_vec())),
+            1,
+        )
+        .unwrap(),
+    );
+    let app = router_with_feed_with_request_limit(
+        ServerState {
+            config: cfg,
+            feeds,
+            readiness,
+            pds_space_sync: None,
+        },
+        Arc::clone(&lifecycle),
+        verifier,
+        super::MAX_CONCURRENT_FEED_REQUESTS,
+        Some(blobs),
+        None,
+        Arc::new(FeedTelemetry::disabled()),
+    );
+
+    let mod_jwt = format!(
+        "Bearer {}",
+        jwt_for_issuer(
+            mod_did,
+            &mod_key,
+            expires_at,
+            "zone.stratos.feedgen.getModerationPostThread",
+        )
+    );
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("uri", &space_reply_uri)
+        .finish();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/xrpc/zone.stratos.feedgen.getModerationPostThread?{query}"
+                ))
+                .header("authorization", &mod_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    assert_eq!(response.headers()["vary"], "Authorization");
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["thread"]["post"]["uri"], space_reply_uri);
+    assert_eq!(
+        body["thread"]["post"]["boundaries"],
+        serde_json::json!([boundary_syndicate])
+    );
+    assert_eq!(body["thread"]["post"]["viewer"], serde_json::json!({}));
+    assert_eq!(body["thread"]["parent"]["post"]["uri"], root_uri);
+    assert_eq!(
+        body["thread"]["parent"]["post"]["boundaries"],
+        serde_json::json!([boundary_bebop])
+    );
+    assert_eq!(body["thread"]["replies"][0]["post"]["uri"], leaf_uri);
+
+    // Moderation JWT must be rejected on viewer endpoints.
+    for viewer_path in [
+        "/xrpc/zone.stratos.feedgen.getFeed?feed=bebop".to_owned(),
+        format!("/xrpc/zone.stratos.feedgen.getPosts?uris={root_uri}"),
+        format!("/xrpc/zone.stratos.feedgen.getPostThread?{query}"),
+        format!("/xrpc/zone.stratos.feedgen.getBlob?uri={root_uri}&cid={blob_cid_val}"),
+    ] {
+        let rejected = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&viewer_path)
+                    .header("authorization", &mod_jwt)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rejected.status(),
+            StatusCode::UNAUTHORIZED,
+            "path={viewer_path}"
+        );
+        let rejected_body: serde_json::Value =
+            serde_json::from_slice(&rejected.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(rejected_body["error"], "BadJwtLexiconMethod");
+    }
+
+    // Taken-down focal post is hard-deleted by feedgen and returns 400 NotFound.
+    lifecycle
+        .apply_label_page(
+            &crate::moderation_label::LabelPage {
+                cursor: 1,
+                labels: vec![crate::moderation_label::ModerationLabel {
+                    seq: 1,
+                    subject: crate::moderation_label::LabelSubject::Record {
+                        uri: root_uri.to_owned(),
+                        author_did: "did:plc:spike".to_owned(),
+                    },
+                    neg: false,
+                }],
+                skipped_subjects: 0,
+            },
+            "2026-11-01T00:00:00.000Z",
+        )
+        .unwrap();
+    let root_query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("uri", root_uri)
+        .finish();
+    let taken_down = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/xrpc/zone.stratos.feedgen.getModerationPostThread?{root_query}"
+                ))
+                .header("authorization", &mod_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(taken_down.status(), StatusCode::BAD_REQUEST);
+    let taken_down_body: serde_json::Value =
+        serde_json::from_slice(&taken_down.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(taken_down_body["error"], "NotFound");
+
+    // Unready feedgen returns 503 FeedNotReady.
+    lifecycle.mark_read_unavailable();
+    let unready = app
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/xrpc/zone.stratos.feedgen.getModerationPostThread?{query}"
+                ))
+                .header("authorization", &mod_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let unready_body: serde_json::Value =
+        serde_json::from_slice(&unready.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(unready_body["error"], "FeedNotReady");
+}
+
+#[tokio::test]
+async fn get_moderation_post_thread_fails_closed_with_uniform_401_and_validates_params() {
+    let mod_did = "did:web:coop.roost.test";
+    let mod_key = SigningKey::from_bytes((&[17_u8; 32]).into()).unwrap();
+    let member_key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
+    let stranger_did = "did:plc:stranger";
+    let stranger_key = SigningKey::from_bytes((&[19_u8; 32]).into()).unwrap();
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60;
+
+    let build_app = |allowed_mods: std::collections::BTreeSet<String>| {
+        let readiness = Arc::new(Mutex::new(FeedReadinessGate::default()));
+        let lifecycle = Arc::new(ControlLifecycle::new(
+            ProjectionReader::new(
+                EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap(),
+            ),
+            Arc::clone(&readiness),
+        ));
+        lifecycle
+            .apply_viewer_authorization(
+                crate::authorization::ViewerAuthorization {
+                    did: "did:plc:faye".to_owned(),
+                    boundaries: vec!["bebop".to_owned()],
+                    expires_at: u64::MAX,
+                },
+                1,
+            )
+            .unwrap();
+        lifecycle.session_established();
+        lifecycle.mark_labels_current();
+        let generation = lifecycle.begin_reconciliation();
+        assert!(lifecycle.complete_reconciliation(
+            generation,
+            crate::readiness::ReconciliationOutcome {
+                errors: 0,
+                truncated: false,
+            },
+        ));
+        let mut cfg = config();
+        cfg.moderation_service_dids = allowed_mods;
+        let resolver: Arc<dyn IdentityKeyResolver> =
+            Arc::new(MultiIssuerResolver(std::collections::HashMap::from([
+                (mod_did.to_owned(), did_key(&mod_key)),
+                ("did:plc:faye".to_owned(), did_key(&member_key)),
+                (stranger_did.to_owned(), did_key(&stranger_key)),
+            ])));
+        let verifier = FeedRequestVerifier::new(
+            "did:web:feedgen.example.test",
+            [
+                "zone.stratos.feedgen.getFeed".to_owned(),
+                "zone.stratos.feedgen.getPostThread".to_owned(),
+            ],
+            resolver,
+        );
+        router_with_feed_with_request_limit(
+            ServerState {
+                config: cfg,
+                feeds: feeds(),
+                readiness,
+                pds_space_sync: None,
+            },
+            lifecycle,
+            verifier,
+            super::MAX_CONCURRENT_FEED_REQUESTS,
+            None,
+            None,
+            Arc::new(FeedTelemetry::disabled()),
+        )
+    };
+
+    let app = build_app(std::collections::BTreeSet::from([mod_did.to_owned()]));
+    let target = "/xrpc/zone.stratos.feedgen.getModerationPostThread?uri=at://did:plc:spike/zone.stratos.feed.post/missing";
+
+    let mod_jwt = format!(
+        "Bearer {}",
+        jwt_for_issuer(
+            mod_did,
+            &mod_key,
+            expires_at,
+            "zone.stratos.feedgen.getModerationPostThread",
+        )
+    );
+    let wrong_lxm_jwt = format!(
+        "Bearer {}",
+        jwt_for_issuer(
+            mod_did,
+            &mod_key,
+            expires_at,
+            "zone.stratos.feedgen.getPostThread",
+        )
+    );
+    let member_jwt = format!(
+        "Bearer {}",
+        jwt_for_issuer(
+            "did:plc:faye",
+            &member_key,
+            expires_at,
+            "zone.stratos.feedgen.getModerationPostThread",
+        )
+    );
+    let stranger_jwt = format!(
+        "Bearer {}",
+        jwt_for_issuer(
+            stranger_did,
+            &stranger_key,
+            expires_at,
+            "zone.stratos.feedgen.getModerationPostThread",
+        )
+    );
+
+    for (label, auth) in [
+        ("missing auth", None),
+        ("wrong lxm", Some(wrong_lxm_jwt.as_str())),
+        ("enrolled member", Some(member_jwt.as_str())),
+        ("stranger", Some(stranger_jwt.as_str())),
+    ] {
+        let mut req = Request::builder().uri(target);
+        if let Some(auth) = auth {
+            req = req.header("authorization", auth);
+        }
+        let res = app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{label}");
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "AuthRequired", "message": "authentication failed" }),
+            "{label}"
+        );
+    }
+
+    // Empty allowlist must fail closed even for mod_did.
+    let empty_app = build_app(std::collections::BTreeSet::new());
+    let empty_res = empty_app
+        .oneshot(
+            Request::builder()
+                .uri(target)
+                .header("authorization", &mod_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(empty_res.status(), StatusCode::UNAUTHORIZED);
+    let empty_body: serde_json::Value =
+        serde_json::from_slice(&empty_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        empty_body,
+        serde_json::json!({ "error": "AuthRequired", "message": "authentication failed" })
+    );
+
+    // Invalid params check.
+    let legacy_uri = "at://did:web:stratos.example.test/space/zone.stratos.space.feed/bebop/did:plc:spike/zone.stratos.feed.post/legacy";
+    for query in [
+        "".to_owned(),
+        "?".to_owned(),
+        "?uri=".to_owned(),
+        "?uri=not-a-uri".to_owned(),
+        format!("?uri={legacy_uri}"),
+        "?uri=at://did:plc:spike/zone.stratos.feed.post/a&depth=11".to_owned(),
+        "?uri=at://did:plc:spike/zone.stratos.feed.post/a&parentHeight=81".to_owned(),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/xrpc/zone.stratos.feedgen.getModerationPostThread{query}"
+                    ))
+                    .header("authorization", &mod_jwt)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "query={query}");
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["error"], "InvalidRequest");
+    }
 }

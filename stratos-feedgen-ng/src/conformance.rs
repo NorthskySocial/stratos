@@ -404,6 +404,7 @@ mod tests {
                     otlp_http_endpoint: None,
                 },
                 disabled_collections: crate::config::InteractionPolicy::default(),
+                moderation_service_dids: std::collections::BTreeSet::new(),
             },
             FeedRegistry::new(Vec::new()).unwrap(),
             Arc::new(Mutex::new(FeedReadinessGate::default())),

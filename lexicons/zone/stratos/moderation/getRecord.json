@@ -1,0 +1,72 @@
+{
+  "lexicon": 1,
+  "id": "zone.stratos.moderation.getRecord",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Read a Stratos-hosted record for moderation inspection, including taken-down records and accounts. Allowlisted moderation services only.",
+      "parameters": {
+        "type": "params",
+        "required": ["uri"],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Record URI in at:// or at:space/ form. Only at:// Stratos-hosted records are served; at:space/ returns UnsupportedCustody."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "uri",
+            "cid",
+            "value",
+            "boundaries",
+            "indexedAt",
+            "takenDown"
+          ],
+          "properties": {
+            "uri": {
+              "type": "string",
+              "format": "at-uri"
+            },
+            "cid": {
+              "type": "string",
+              "format": "cid"
+            },
+            "value": {
+              "type": "unknown"
+            },
+            "boundaries": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "indexedAt": {
+              "type": "string",
+              "format": "datetime"
+            },
+            "takenDown": {
+              "type": "boolean"
+            },
+            "takedownRef": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "RecordNotFound"
+        },
+        {
+          "name": "UnsupportedCustody"
+        }
+      ]
+    }
+  }
+}

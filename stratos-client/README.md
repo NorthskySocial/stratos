@@ -1286,6 +1286,28 @@ Errors:
   A moderation service with a wrong audience, an expired token, or a bad
   signature gets the ordinary service-auth message.
 
+#### Reading reported posts, records, and blobs
+
+Allowlisted moderation services inspect reported posts across two hosts:
+
+- `zone.stratos.feedgen.getModerationPostThread` (on `stratos-feedgen-ng`):
+  returns a live post and its surrounding mixed-custody thread (`at://` and
+  `at:space/`) across all served boundaries (`FEEDGEN_MODERATION_SERVICE_DIDS`).
+  Auth requires a service-auth JWT from an allowlisted moderation DID with
+  `lxm` bound to `zone.stratos.feedgen.getModerationPostThread`. Does not
+  serve taken-down/expired posts or `pds`-custody blobs.
+- `zone.stratos.moderation.getRecord` (on `stratos-service`): reads an
+  authoritative `stratos`-custody record (`at://...`), including taken-down
+  records and records of taken-down accounts (`takenDown`, optional
+  `takedownRef`). Requires `STRATOS_MODERATION_SERVICE_DIDS` with `lxm` bound
+  to `zone.stratos.moderation.getRecord`. Returns `UnsupportedCustody` for
+  `at:space/` URIs.
+- `zone.stratos.moderation.getBlob` (on `stratos-service`): reads a
+  `stratos`-custody blob by `(did, cid)` even after record or account
+  takedown. Requires `STRATOS_MODERATION_SERVICE_DIDS` with `lxm` bound to
+  `zone.stratos.moderation.getBlob`. Responses set `Cache-Control: private,
+no-store`, `Vary: Authorization`, and `X-Content-Type-Options: nosniff`.
+
 #### Takedown and `subscribeRecords` and `listRepoOps`
 
 A takedown changes what the sync streams send. Stratos checks each record when
