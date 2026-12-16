@@ -15,12 +15,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  MEMBER_PDS_IMAGE,
+  ORDINARY_PDS_IMAGE,
   command,
   enforceReportContents,
   ensureSeparatePaths,
   installAtmosphereAssets,
   parseOptions,
-  pinnedCheckout,
+  resolveAiabBinary,
   resolveEvidence,
   runSandbox,
   sanitizeOutput,
@@ -54,14 +56,23 @@ function readyNovemberSources(): NovemberSources {
   return structuredClone(loadNovemberSources())
 }
 
-async function temporaryAiaBSources(): Promise<string[]> {
-  return (await readdir(tmpdir()))
-    .filter((path) => path.startsWith('stratos-aiab-source-'))
-    .sort()
+function defaultSourcePins() {
+  return {
+    atmosphereInABox: {
+      version: '1.0.0',
+      url: 'https://tangled.org/kandake.africa/atmosphereinabox',
+      revision: 'e3b32aab6b177b9c6727ba42c9304397a800add4',
+      releaseUrl:
+        'https://github.com/Ashex/atmosphereinabox/releases/download/v1.0.0',
+      assets: {},
+      pdsImage: MEMBER_PDS_IMAGE,
+    },
+  }
 }
 
 afterEach(async () => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   process.env.PATH = originalPath
   delete process.env.RUNNER_TEST_WRONG_IMAGE
   delete process.env.RUNNER_TEST_FAIL_STEP
@@ -126,6 +137,12 @@ describe('sandbox preflight', () => {
     expect(() =>
       parseOptions([...args.slice(0, 5), 'bad/id', ...args.slice(6)]),
     ).toThrow('Invalid suite ID')
+    expect(() =>
+      parseOptions([...args, '--aiab-bin', 'relative/aiab']),
+    ).toThrow('aiabBin must be an absolute path')
+    expect(
+      parseOptions([...args, '--aiab-bin', '/usr/local/bin/aiab']).aiabBin,
+    ).toBe('/usr/local/bin/aiab')
     const ciArgs = args.slice(0, -2)
     delete process.env.GITHUB_ACTIONS
     expect(() => parseOptions([...ciArgs, '--ci-evidence'])).toThrow(
@@ -236,40 +253,164 @@ describe('sandbox preflight', () => {
     await expect(ensureSeparatePaths(options)).rejects.toThrow()
   })
 
-  it('rejects wrong and dirty pinned checkouts', async () => {
-    const repo = await directory()
-    execFileSync('git', ['init', '-q', repo])
-    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Spike Spiegel'])
-    execFileSync('git', [
-      '-C',
-      repo,
-      'config',
-      'user.email',
-      'spike@example.test',
-    ])
-    const manifest = join(repo, 'deno.json')
-    await writeFile(manifest, '{"tasks":{}}\n')
-    execFileSync('git', ['-C', repo, 'add', 'deno.json'])
-    execFileSync('git', ['-C', repo, 'commit', '-qm', 'Add manifest'])
-    const revision = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], {
-      encoding: 'utf8',
-    }).trim()
-    const sha256 = createHash('sha256')
-      .update(await readFile(manifest))
-      .digest('hex')
-    const pin = { url: repo, revision, sha256: { 'deno.json': sha256 } }
-    await expect(pinnedCheckout(repo, pin)).resolves.toEqual({
-      checkout: repo,
-      acquisition: undefined,
+  it('resolves and verifies the pinned aiab binary', async () => {
+    const root = await directory()
+    const sandbox = join(root, 'sandbox')
+    const explicit = join(root, 'custom-aiab')
+    const pathBinDir = join(root, 'path-bin')
+    await mkdir(sandbox)
+    await mkdir(pathBinDir)
+    const writeFakeAiab = async (target: string, versionText: string) => {
+      await writeFile(
+        target,
+        `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${versionText}"; fi\n`,
+        { mode: 0o755 },
+      )
+    }
+    await writeFakeAiab(explicit, 'aiab version v1.0.0')
+    await writeFakeAiab(join(pathBinDir, 'aiab'), 'aiab version v1.0.0')
+    const shadowingDir = join(root, 'shadow-path')
+    await mkdir(join(shadowingDir, 'aiab'), { recursive: true })
+    const pin = defaultSourcePins().atmosphereInABox
+    await expect(
+      resolveAiabBinary(sandbox, pin, explicit, ''),
+    ).resolves.toEqual({
+      bin: explicit,
+      versionOutput: 'aiab version v1.0.0',
     })
     await expect(
-      pinnedCheckout(repo, { ...pin, sha256: { 'deno.json': '0'.repeat(64) } }),
-    ).rejects.toThrow('hash differs')
+      resolveAiabBinary(
+        sandbox,
+        pin,
+        undefined,
+        `${shadowingDir}:${pathBinDir}`,
+      ),
+    ).resolves.toEqual({
+      bin: join(pathBinDir, 'aiab'),
+      versionOutput: 'aiab version v1.0.0',
+    })
     await expect(
-      pinnedCheckout(repo, { ...pin, revision: 'a'.repeat(40) }),
-    ).rejects.toThrow()
-    await writeFile(manifest, '{}\n')
-    await expect(pinnedCheckout(repo, pin)).rejects.toThrow()
+      resolveAiabBinary(sandbox, pin, join(root, 'missing'), ''),
+    ).rejects.toThrow('AiaB binary not found')
+    await writeFakeAiab(explicit, 'aiab version v0.7.4')
+    await expect(resolveAiabBinary(sandbox, pin, explicit, '')).rejects.toThrow(
+      'Expected aiab version v1.0.0, got: aiab version v0.7.4',
+    )
+    await expect(
+      resolveAiabBinary(
+        sandbox,
+        { ...pin, pdsImage: 'ghcr.io/bluesky-social/pds:0.4.208' },
+        explicit,
+        '',
+      ),
+    ).rejects.toThrow('Pinned AiaB pdsImage does not match MEMBER_PDS_IMAGE')
+
+    const archiveStage = join(root, 'archive-stage')
+    const archiveFile = join(root, 'aiab.tar.gz')
+    await mkdir(archiveStage)
+    await writeFakeAiab(join(archiveStage, 'aiab'), 'aiab version v1.0.0')
+    execFileSync('tar', ['-czf', archiveFile, '-C', archiveStage, 'aiab'])
+    const archiveBytes = await readFile(archiveFile)
+    const archiveSha = createHash('sha256').update(archiveBytes).digest('hex')
+    const osName = process.platform === 'darwin' ? 'darwin' : 'linux'
+    const archName = process.arch === 'arm64' ? 'arm64' : 'amd64'
+    const assetName = `aiab_v1.0.0_${osName}_${archName}.tar.gz`
+    const fetchMock = vi.fn(
+      async () => new Response(archiveBytes, { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const downloadSandbox = join(root, 'download-sandbox')
+    const downloadPin = { ...pin, assets: { [assetName]: archiveSha } }
+    const downloaded = await resolveAiabBinary(
+      downloadSandbox,
+      downloadPin,
+      undefined,
+      '',
+    )
+    expect(downloaded.versionOutput).toBe('aiab version v1.0.0')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const cached = await resolveAiabBinary(
+      downloadSandbox,
+      downloadPin,
+      undefined,
+      '',
+    )
+    expect(cached).toEqual(downloaded)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await writeFakeAiab(downloaded.bin, 'aiab version tampered')
+    const recovered = await resolveAiabBinary(
+      downloadSandbox,
+      downloadPin,
+      undefined,
+      '',
+    )
+    expect(recovered).toEqual(downloaded)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    const nestedStage = join(root, 'nested-stage')
+    const nestedArchive = join(root, 'aiab-nested.tar.gz')
+    await mkdir(join(nestedStage, 'aiab_v1.0.0'), { recursive: true })
+    await writeFakeAiab(
+      join(nestedStage, 'aiab_v1.0.0/aiab'),
+      'aiab version v1.0.0',
+    )
+    execFileSync('tar', [
+      '-czf',
+      nestedArchive,
+      '-C',
+      nestedStage,
+      'aiab_v1.0.0',
+    ])
+    const nestedBytes = await readFile(nestedArchive)
+    const nestedSha = createHash('sha256').update(nestedBytes).digest('hex')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(nestedBytes, { status: 200 })),
+    )
+    const nestedSandbox = join(root, 'nested-sandbox')
+    const nestedResolved = await resolveAiabBinary(
+      nestedSandbox,
+      { ...pin, assets: { [assetName]: nestedSha } },
+      undefined,
+      '',
+    )
+    expect(nestedResolved.versionOutput).toBe('aiab version v1.0.0')
+    expect(
+      (await readdir(join(nestedSandbox, 'aiab-v1.0.0'))).filter((name) =>
+        name.startsWith('extract-'),
+      ),
+    ).toEqual([])
+
+    const emptyStage = join(root, 'empty-stage')
+    const emptyArchive = join(root, 'aiab-empty.tar.gz')
+    await mkdir(emptyStage)
+    await writeFile(join(emptyStage, 'README.md'), 'no binary\n')
+    execFileSync('tar', ['-czf', emptyArchive, '-C', emptyStage, 'README.md'])
+    const emptyBytes = await readFile(emptyArchive)
+    const emptySha = createHash('sha256').update(emptyBytes).digest('hex')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(emptyBytes, { status: 200 })),
+    )
+    await expect(
+      resolveAiabBinary(
+        join(root, 'missing-bin-sandbox'),
+        { ...pin, assets: { [assetName]: emptySha } },
+        undefined,
+        '',
+      ),
+    ).rejects.toThrow(
+      `Downloaded AiaB ${assetName} does not contain an aiab binary`,
+    )
+
+    await expect(
+      resolveAiabBinary(
+        join(root, 'bad-sha-sandbox'),
+        { ...pin, assets: { [assetName]: '0'.repeat(64) } },
+        undefined,
+        '',
+      ),
+    ).rejects.toThrow(`Downloaded AiaB ${assetName} SHA-256 differs`)
   })
 
   it('redacts command secrets before logging', () => {
@@ -312,6 +453,9 @@ describe('sandbox preflight', () => {
     'REFRESH_JWT',
     'privateKey',
     'private_key',
+    'ORDINARY_PDS_JWT_SECRET',
+    'ORDINARY_PDS_ROTATION_KEY',
+    'PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX',
     'd',
     'p',
     'q',
@@ -467,17 +611,10 @@ describe('sandbox preflight', () => {
     await mkdir(join(sandboxRepo, 'stacks'))
     await mkdir(join(sandboxRepo, 'runtime'))
     await mkdir(join(sandboxRepo, 'compose'))
-    await mkdir(join(sandboxRepo, 'lib'))
-    await writeFile(
-      join(sandboxRepo, 'lib/components.mjs'),
-      'runner.user = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`',
-    )
     await writeFile(
       join(sandboxRepo, 'compose/pds.yaml'),
-      'services:\n  pds-space:\n    image: ghcr.io/bluesky-social/atproto:pds-spaces-alpha@sha256:7edcfdfe1c6e2638de00b1d718d8702bce321389595711aab9f8008b3e269350\n',
+      `services:\n  pds1:\n    image: ${MEMBER_PDS_IMAGE}\n`,
     )
-    await writeFile(join(sandboxRepo, 'deno.json'), '{}\n')
-    await writeFile(join(sandboxRepo, 'deno.lock'), '{}\n')
     await writeFile(
       join(sandboxRepo, 'stacks/feedgen-ng-e2e.yaml'),
       'services: {}\n',
@@ -515,36 +652,8 @@ describe('sandbox preflight', () => {
     await expect(
       installAtmosphereAssets(assets, installFixture),
     ).rejects.toThrow('missing or ambiguous')
-    git(sandboxRepo, 'add', '.')
-    git(sandboxRepo, 'commit', '-qm', 'Pin sandbox')
-    const revision = git(sandboxRepo, 'rev-parse', 'HEAD')
-    const manifestHash = createHash('sha256')
-      .update(await readFile(join(sandboxRepo, 'deno.json')))
-      .digest('hex')
-    const lockHash = createHash('sha256')
-      .update(await readFile(join(sandboxRepo, 'deno.lock')))
-      .digest('hex')
-    const sourcePins = {
-      atmosphereInABox: {
-        url: sandboxRepo,
-        revision,
-        sha256: { 'deno.json': manifestHash, 'deno.lock': lockHash },
-        archivePaths: [
-          'deno.json',
-          'deno.lock',
-          'stacks',
-          'runtime',
-          'compose',
-          'lib',
-        ],
-      },
-      spacesPds: {
-        url: '/tmp/unused',
-        revision: 'd'.repeat(40),
-        dockerfile: 'services/pds/Dockerfile',
-        lockfile: 'pnpm-lock.yaml',
-      },
-    }
+    const sourcePins = defaultSourcePins()
+    const revision = sourcePins.atmosphereInABox.revision
     const reviewReceipt = join(root, 'review.json')
     const review = {
       candidateSha,
@@ -596,32 +705,51 @@ describe('sandbox preflight', () => {
       ...[...accountLabels, 'rustfaye', 'rustedward'].map(
         (name) => `https://${name}.reference-pds-e2e.atmosbox.test`,
       ),
-      'https://pds-space1.atmosbox.test',
-      'https://motoko.pds-space1.atmosbox.test',
-      'https://batou.pds-space1.atmosbox.test',
       'https://pds1.atmosbox.test',
       'https://user1.pds1.atmosbox.test',
       'https://user2.pds1.atmosbox.test',
+      'https://motoko.pds1.atmosbox.test',
+      'https://batou.pds1.atmosbox.test',
+      'https://asuka.pds1.atmosbox.test',
+      'https://pds-ordinary-e2e.atmosbox.test',
+      'https://user1.pds-ordinary-e2e.atmosbox.test',
+      'https://user2.pds-ordinary-e2e.atmosbox.test',
     ]
-    const fakeDeno = `#!/usr/bin/env node
+    const fakeAiab = `#!/usr/bin/env node
 const fs = require('node:fs')
 const assert = require('node:assert/strict')
+const args = process.argv.slice(2)
+if (args[0] === '--version') {
+  console.log('aiab version v1.0.0')
+  process.exit(0)
+}
 assert.ok(process.env.DOCKER_CONFIG?.startsWith(process.env.RUNNER_TEST_DOCKER_CONFIG_PREFIX))
 assert.equal(fs.statSync(process.env.DOCKER_CONFIG).mode & 0o777, 0o700)
 assert.equal(process.env.COMPOSE_FILE, undefined)
 assert.equal(process.env.COMPOSE_PROJECT_NAME, undefined)
-const args = process.argv.slice(2)
-if (args[0] !== 'task') process.exit(2)
-if (args[1] === 'install') assert.deepEqual(args, ['task', 'install'])
-if (args[1] === 'sandbox' && args[2] === 'create') {
+if (args[0] === 'init') {
+  assert.deepEqual(args, ['init', '.'])
+  fs.mkdirSync('compose', { recursive: true })
+  fs.mkdirSync('stacks', { recursive: true })
+  fs.mkdirSync('runtime', { recursive: true })
+  fs.writeFileSync('compose/pds.yaml', 'services:\\n  pds1:\\n    image: ${MEMBER_PDS_IMAGE}\\n')
+  fs.writeFileSync('stacks/feedgen-ng-e2e.yaml', 'services: {}\\n')
+  fs.writeFileSync('stacks/feedgen-ng-e2e.definition.json', '{}\\n')
+  fs.writeFileSync('stacks/feedgen-ng-e2e-browser.Dockerfile', 'FROM browser\\nCOPY runtime/feedgen-ng-e2e-browser.mjs /runner/driver.mjs\\n')
+  fs.writeFileSync('runtime/feedgen-ng-e2e-browser.mjs', 'console.log("original")\\n')
+  fs.writeFileSync('stacks/components.json', '[]')
+  fs.writeFileSync('stacks/presets.json', '{}')
+  process.exit(0)
+}
+if (args[0] === 'create') {
   assert.deepEqual(args.slice(0, -3), [
-    'task', 'sandbox', 'create', '--pds', '1', '--pds-space', '1', '--users-per-pds', '2',
+    'create', '--pds', '1', '--users-per-pds', '2',
     '--preset', 'feedgen-ng-e2e', '--project'
   ])
   assert.match(args.at(-3), /^stratos-[0-9a-f]{12}$/)
   assert.deepEqual(args.slice(-2), ['--subnet', 'auto'])
   const components = JSON.parse(fs.readFileSync('stacks/components.json', 'utf8'))
-  assert.ok(fs.readFileSync('compose/pds.yaml', 'utf8').includes('sha256:7edcfdfe1c6e2638de00b1d718d8702bce321389595711aab9f8008b3e269350'))
+  assert.ok(fs.readFileSync('compose/pds.yaml', 'utf8').includes('${MEMBER_PDS_IMAGE}'))
   assert.ok(components.some(component => component.application === 'feedgen-ng-e2e'))
   assert.equal(components.filter(component => component.application === 'feedgen-ng-e2e').length, 1)
   const presets = JSON.parse(fs.readFileSync('stacks/presets.json', 'utf8'))
@@ -629,8 +757,8 @@ if (args[1] === 'sandbox' && args[2] === 'create') {
     applications: ['lexicon-authority', 'feedgen-ng-e2e']
   })
 }
-if (args[1] === 'sandbox' && args[2] === 'check') assert.deepEqual(args, ['task', 'sandbox', 'check'])
-if (args[1] === 'sandbox' && args[2] === 'check') {
+if (args[0] === 'check') {
+  assert.deepEqual(args, ['check'])
   const stack = fs.readFileSync('compose.yaml', 'utf8')
   assert.ok(stack.startsWith('# orchestration fixture'))
   const browserDockerfile = fs.readFileSync('stacks/feedgen-ng-e2e-browser.Dockerfile', 'utf8')
@@ -645,13 +773,14 @@ if (args[1] === 'sandbox' && args[2] === 'check') {
   } else {
     assert.ok(!stack.includes('STRATOS_SPACE_HTTP_CREDENTIAL_TTL_SECONDS'))
   }
-  assert.ok(stack.includes('pds-space1:'))
+  assert.ok(stack.includes('pds1:'))
+  assert.ok(stack.includes('feedgen-e2e-pds-ordinary:'))
+  assert.ok(stack.includes('${ORDINARY_PDS_IMAGE}'))
   assert.ok(!stack.includes('SPACES_PDS_IMAGE_ID'))
   const origins = stack.match(/IDENTITY_PRIVATE_ORIGINS: (.+)/)[1].split(',')
   if (stack.includes('feedgen-e2e-pds-reference:')) {
     assert.deepEqual(origins, [
       ...${JSON.stringify(referenceOrigins.slice(0, 5))},
-      ...(stack.includes('feedgen-e2e-webapp:') ? ['https://user1.pds-space1.atmosbox.test'] : []),
       ...${JSON.stringify(referenceOrigins.slice(5))}
     ])
     const reference = fs.readFileSync('../stratos/test/spaces-alignment/templates/reference-pds.yaml', 'utf8')
@@ -664,30 +793,28 @@ if (args[1] === 'sandbox' && args[2] === 'check') {
     assert.deepEqual(origins, ${JSON.stringify(referenceOrigins.slice(5))})
   }
 }
-if (args[1] === 'sandbox' && args[2] === 'up') assert.deepEqual(args, ['task', 'sandbox', 'up', '--build'])
-if (args[1] === 'sandbox' && args[2] === 'seed') assert.deepEqual(args, ['task', 'sandbox', 'seed'])
+if (args[0] === 'up') assert.deepEqual(args, ['up', '--build'])
+if (args[0] === 'seed') assert.deepEqual(args, ['seed'])
 if (process.env.RUNNER_TEST_FAIL_STEP && process.argv.includes(process.env.RUNNER_TEST_FAIL_STEP)) {
   console.error('password=synthetic-secret')
   process.exit(7)
 }
-if (process.argv.includes('create')) {
-  fs.writeFileSync('compose.yaml', '# orchestration fixture' + String.fromCharCode(10) + fs.readFileSync('stacks/feedgen-ng-e2e.yaml', 'utf8'))
+if (args[0] === 'create') {
+  fs.writeFileSync('compose.yaml', '# orchestration fixture' + String.fromCharCode(10) + fs.readFileSync('compose/pds.yaml', 'utf8') + fs.readFileSync('stacks/feedgen-ng-e2e.yaml', 'utf8'))
   fs.mkdirSync('state/apps/feedgen-ng-e2e/secret-files', { recursive: true })
-  fs.writeFileSync('state/pds-space1.secrets.json', JSON.stringify({adminPassword: 'synthetic-admin'}))
-  for (const secret of ['feedgen-e2e-browser-password', 'feedgen-e2e-signing-key', 'feedgen-e2e-storage-key'])
+  fs.writeFileSync('state/pds1.secrets.json', JSON.stringify({adminPassword: 'synthetic-admin'}))
+  for (const secret of ['feedgen-e2e-browser-password', 'feedgen-e2e-signing-key', 'feedgen-e2e-storage-key', 'feedgen-e2e-ordinary-admin'])
     fs.writeFileSync('state/apps/feedgen-ng-e2e/secret-files/' + secret, 'synthetic-secret')
   fs.writeFileSync('state/manifest.json', JSON.stringify({
     domain: process.env.RUNNER_TEST_WRONG_DOMAIN ? 'atmosbox.internal' : 'atmosbox.test'
   }))
 }
-if (process.argv.includes('seed')) {
+if (args[0] === 'seed') {
   fs.mkdirSync('state', { recursive: true })
   fs.writeFileSync('state/accounts.json', JSON.stringify({ accounts: {
-    'user1.pds1.atmosbox.test': { did: 'did:plc:faye', password: 'synthetic-one' },
-    'user1.pds-space1.atmosbox.test': { did: 'did:plc:motoko', password: 'synthetic-alpha', phase: 'ready' },
-    'user2.pds-space1.atmosbox.test': { did: 'did:plc:batou', password: 'synthetic-unused-alpha' },
+    'user1.pds1.atmosbox.test': { did: 'did:plc:motoko', password: 'synthetic-alpha', phase: 'ready' },
     ...(process.env.RUNNER_TEST_MISSING_ACCOUNT ? {} : {
-    'user2.pds1.atmosbox.test': { did: process.env.RUNNER_TEST_INVALID_ACCOUNT ? '' : 'did:plc:ed', password: 'synthetic-two' }
+    'user2.pds1.atmosbox.test': { did: process.env.RUNNER_TEST_INVALID_ACCOUNT ? '' : 'did:plc:batou', password: 'synthetic-unused-alpha' }
     }),
     ...(process.env.RUNNER_TEST_IMPOSTOR_ACCOUNT ? {
       'user3.pds1.atmosbox.test': { did: 'did:plc:jet', password: 'synthetic-three' },
@@ -705,22 +832,27 @@ assert.ok(process.env.DOCKER_CONFIG?.startsWith(process.env.RUNNER_TEST_DOCKER_C
 assert.equal(fs.statSync(process.env.DOCKER_CONFIG).mode & 0o777, 0o700)
 assert.equal(process.env.COMPOSE_FILE, undefined)
 assert.equal(process.env.COMPOSE_PROJECT_NAME, undefined)
-if (args[0] === 'info') console.log(JSON.stringify(['name=rootless']))
 if (args.includes('build')) {
   assert.ok(args.includes('--progress'))
   assert.ok(args.includes('plain'))
   fs.appendFileSync(process.env.RUNNER_TEST_DOCKER_LOG, 'build ' + process.env.DOCKER_CONFIG + '\\n')
-  if (!args.includes('runner')) {
-    console.error('token=build-secret')
-    process.exit(11)
-  }
 }
 if (args.includes('ps') && args.includes('-q')) {
   console.log(args.at(-1))
 } else if (args[0] === 'inspect') {
-  console.log(args.at(-1) === 'pds-space1' ? 'sha256:' + (process.env.RUNNER_TEST_WRONG_IMAGE ? 'd' : 'a').repeat(64) : fs.readFileSync('compose.yaml', 'utf8').match(/image: (sha256:[a-f0-9]{64})/)[1])
+  const svc = args.at(-1)
+  if (svc === 'pds1') {
+    console.log('sha256:' + (process.env.RUNNER_TEST_WRONG_IMAGE ? 'd' : 'a').repeat(64))
+  } else if (svc === 'feedgen-e2e-pds-ordinary') {
+    console.log('sha256:' + 'e'.repeat(64))
+  } else {
+    console.log(fs.readFileSync('compose.yaml', 'utf8').match(/image: (sha256:[a-f0-9]{64})/)[1])
+  }
 } else if (args[0] === 'image' && args[1] === 'inspect') {
-  console.log(args.at(-1).startsWith('ghcr.io/') ? 'sha256:' + 'a'.repeat(64) : args.at(-1))
+  const image = args.at(-1)
+  if (image === '${MEMBER_PDS_IMAGE}') console.log('sha256:' + 'a'.repeat(64))
+  else if (image === '${ORDINARY_PDS_IMAGE}') console.log('sha256:' + 'e'.repeat(64))
+  else console.log(image)
 } else if (args.includes('ps')) {
   assert.ok(args.includes('--all'))
   assert.ok(args.includes('--format'))
@@ -734,17 +866,12 @@ if (args.includes('run')) {
   assert.ok(fs.existsSync(composeFile))
   assert.equal(fs.statSync('state/browser-accounts.json').mode & 0o777, 0o444)
   const accounts = JSON.parse(fs.readFileSync('state/browser-accounts.json', 'utf8')).accounts
-  const hasInspector = fs.readFileSync(composeFile, 'utf8').includes('feedgen-e2e-webapp')
-  assert.equal(Object.keys(accounts).length, hasInspector ? 3 : 2)
-  if (hasInspector) {
-    assert.deepEqual(accounts['user1.pds-space1.atmosbox.test'], {
-      did: 'did:plc:motoko',
-      password: 'synthetic-alpha'
-    })
-  }
-  assert.equal(accounts['user2.pds-space1.atmosbox.test'], undefined)
-  assert.equal(accounts['user1.pds1.atmosbox.test'].password, 'synthetic-one')
-  assert.equal(accounts['user2.pds1.atmosbox.test'].password, 'synthetic-two')
+  assert.equal(Object.keys(accounts).length, 2)
+  assert.deepEqual(accounts['user1.pds1.atmosbox.test'], {
+    did: 'did:plc:motoko',
+    password: 'synthetic-alpha'
+  })
+  assert.equal(accounts['user2.pds1.atmosbox.test'].password, 'synthetic-unused-alpha')
   console.log('browser-ok')
 }
 if (args.includes('down')) {
@@ -763,7 +890,7 @@ if (args[0] === 'image' && args[1] === 'rm') {
   if (process.env.RUNNER_TEST_FAIL_IMAGE) process.exit(8)
 }
 `
-    await writeFile(join(bin, 'deno'), fakeDeno, { mode: 0o755 })
+    await writeFile(join(bin, 'aiab'), fakeAiab, { mode: 0o755 })
     await writeFile(join(bin, 'docker'), fakeDocker, { mode: 0o755 })
     await writeFile(join(bin, 'selinuxenabled'), '#!/bin/sh\nexit 1\n', {
       mode: 0o755,
@@ -777,7 +904,6 @@ if (args[0] === 'image' && args[1] === 'rm') {
       tmpdir(),
       'stratos-spaces-alignment-',
     )
-    const aiabSources = await temporaryAiaBSources()
     const options = {
       sandboxDirectory: join(root, 'sandbox-checkout'),
       source: candidateRepo,
@@ -857,20 +983,6 @@ if (args[0] === 'image' && args[1] === 'rm') {
       'Report directory already exists',
     )
     await rm(reportDirectory, { recursive: true })
-    process.env.RUNNER_TEST_FAIL_STEP = 'install'
-    const failedReport = join(root, 'failed-report')
-    await expect(
-      runSandbox({ ...options, reportDirectory: failedReport }, dependencies),
-    ).rejects.toThrow('deno task exited 7')
-    const failure = JSON.parse(
-      await readFile(join(failedReport, 'failure.json'), 'utf8'),
-    )
-    expect(await readdir(failedReport)).toEqual(['failure.json'])
-    expect(failure.error).toBe('Sandbox gate failed')
-    expect(JSON.stringify(failure)).not.toContain('synthetic-secret')
-    expect(failure.completedSteps).toEqual([])
-    expect(failure.failedStep).toBe('install')
-    delete process.env.RUNNER_TEST_FAIL_STEP
     process.env.RUNNER_TEST_FAIL_STEP = 'create'
     const createFailedReport = join(root, 'create-failed-report')
     await expect(
@@ -878,25 +990,26 @@ if (args[0] === 'image' && args[1] === 'rm') {
         { ...options, reportDirectory: createFailedReport },
         dependencies,
       ),
-    ).rejects.toThrow('deno task exited 7')
+    ).rejects.toThrow('aiab create exited 7')
     const createFailure = JSON.parse(
       await readFile(join(createFailedReport, 'failure.json'), 'utf8'),
     )
     expect(createFailure.failedStep).toBe('create')
+    expect(createFailure.completedSteps).toEqual([])
     expect(JSON.stringify(createFailure)).not.toContain('synthetic-secret')
     delete process.env.RUNNER_TEST_FAIL_STEP
     process.env.RUNNER_TEST_FAIL_STEP = 'up'
     const upFailedReport = join(root, 'up-failed-report')
     await expect(
       runSandbox({ ...options, reportDirectory: upFailedReport }, dependencies),
-    ).rejects.toThrow('deno task exited 7')
+    ).rejects.toThrow('aiab up exited 7')
     const upFailure = JSON.parse(
       await readFile(join(upFailedReport, 'failure.json'), 'utf8'),
     )
     expect(upFailure.failedStep).toBe('up')
     expect(
       upFailure.completedSteps.map((step: { name: string }) => step.name),
-    ).toEqual(['install', 'create', 'check', 'build-tools'])
+    ).toEqual(['create', 'check'])
     const upDiagnostics = await readFile(dockerLog, 'utf8')
     expect(upDiagnostics).toContain('build ')
     expect(upDiagnostics).toContain('ps ')
@@ -920,7 +1033,7 @@ if (args[0] === 'image' && args[1] === 'rm') {
       wrongDomainFailure.completedSteps.map(
         (step: { name: string }) => step.name,
       ),
-    ).toEqual(['install', 'create'])
+    ).toEqual(['create'])
     delete process.env.RUNNER_TEST_WRONG_DOMAIN
     process.env.RUNNER_TEST_EMPTY_ASSERTIONS = '1'
     await expect(
@@ -936,7 +1049,7 @@ if (args[0] === 'image' && args[1] === 'rm') {
         { ...options, reportDirectory: join(root, 'missing-account-report') },
         dependencies,
       ),
-    ).rejects.toThrow('did not seed both ordinary PDS accounts')
+    ).rejects.toThrow('did not seed both spaces PDS accounts')
     delete process.env.RUNNER_TEST_MISSING_ACCOUNT
     process.env.RUNNER_TEST_INVALID_ACCOUNT = '1'
     await expect(
@@ -944,7 +1057,7 @@ if (args[0] === 'image' && args[1] === 'rm') {
         { ...options, reportDirectory: join(root, 'invalid-account-report') },
         dependencies,
       ),
-    ).rejects.toThrow('did not seed both ordinary PDS accounts')
+    ).rejects.toThrow('did not seed both spaces PDS accounts')
     delete process.env.RUNNER_TEST_INVALID_ACCOUNT
     process.env.RUNNER_TEST_IMPOSTOR_ACCOUNT = '1'
     await runSandbox(
@@ -994,10 +1107,8 @@ if (args[0] === 'image' && args[1] === 'rm') {
       },
     ])
     expect(receipt.steps.map((step: { name: string }) => step.name)).toEqual([
-      'install',
       'create',
       'check',
-      'build-tools',
       'up',
       'seed',
     ])
@@ -1007,13 +1118,13 @@ if (args[0] === 'image' && args[1] === 'rm') {
     })
     expect(receipt.evidenceMode).toBe('review')
     expect(receipt.reviews).toBeDefined()
-    expect(JSON.stringify(receipt)).not.toContain('synthetic-one')
+    expect(JSON.stringify(receipt)).not.toContain('synthetic-alpha')
     expect((await stat(reportDirectory)).mode & 0o777).toBe(0o700)
     const dockerConfigs = (await readFile(dockerLog, 'utf8')).trim().split('\n')
-    expect(dockerConfigs).toHaveLength(15)
+    expect(dockerConfigs).toHaveLength(9)
     expect(
       dockerConfigs.filter((line) => line.startsWith('build ')),
-    ).toHaveLength(7)
+    ).toHaveLength(1)
     expect(
       dockerConfigs.filter((line) => line.startsWith('image rm ')),
     ).toHaveLength(0)
@@ -1034,6 +1145,7 @@ if (args[0] === 'image' && args[1] === 'rm') {
     expect(ciReceipt.evidenceMode).toBe('ci')
     expect(ciReceipt.reviews).toBeUndefined()
     expect(ciReceipt.reviewedSha).toBeUndefined()
+    expect(ciReceipt.atmosphereFingerprint).toBe(receipt.atmosphereFingerprint)
     delete process.env.GITHUB_ACTIONS
     delete process.env.GITHUB_BASE_SHA
 
@@ -1043,7 +1155,7 @@ if (args[0] === 'image' && args[1] === 'rm') {
         { ...options, reportDirectory: join(root, 'wrong-image') },
         dependencies,
       ),
-    ).rejects.toThrow('Running pds-space1 image does not match')
+    ).rejects.toThrow('Running pds1 image does not match')
     delete process.env.RUNNER_TEST_WRONG_IMAGE
 
     const unbuildableSources = readyNovemberSources()
@@ -1096,8 +1208,12 @@ if (args[0] === 'image' && args[1] === 'rm') {
         await readFile(join(dualReport, 'receipt.json'), 'utf8'),
       )
       expect(dual.pdsServices.primary).toMatchObject({
-        service: 'pds-space1',
+        service: 'pds1',
         imageId: `sha256:${'a'.repeat(64)}`,
+      })
+      expect(dual.pdsServices.ordinary).toMatchObject({
+        service: 'feedgen-e2e-pds-ordinary',
+        imageId: `sha256:${'e'.repeat(64)}`,
       })
       expect(dual.pdsServices.reference.build.sourceSha).toBe(
         REFERENCE_REVISION,
@@ -1385,14 +1501,14 @@ if (args[0] === 'image' && args[1] === 'rm') {
     })
     expect(JSON.stringify(reachedFailure)).not.toContain('secret-looking-word')
     delete process.env.RUNNER_TEST_REACHED_FAILURE
-    process.env.RUNNER_TEST_FAIL_STEP = 'install'
+    process.env.RUNNER_TEST_FAIL_STEP = 'create'
     const noneReachedReport = join(root, 'none-reached-report')
     await expect(
       runSandbox(
         { ...options, reportDirectory: noneReachedReport },
         dependencies,
       ),
-    ).rejects.toThrow('deno task exited 7')
+    ).rejects.toThrow('aiab create exited 7')
     expect(
       JSON.parse(
         await readFile(join(noneReachedReport, 'failure.json'), 'utf8'),
@@ -1442,6 +1558,5 @@ if (args[0] === 'image' && args[1] === 'rm') {
         },
       ),
     ).rejects.toThrow('Reference PDS image placeholder is missing')
-    expect(await temporaryAiaBSources()).toEqual(aiabSources)
   })
 })

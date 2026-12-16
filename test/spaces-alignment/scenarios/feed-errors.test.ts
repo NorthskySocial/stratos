@@ -78,7 +78,7 @@ it('revokes the test webapp grant before releasing the denied browser request', 
   validateAssertions(suite, assertions)
   expect(
     runCommand.mock.calls.some(
-      ([, args]) => args.slice(-2).join(' ') === 'restart pds-space1',
+      ([, args]) => args.slice(-2).join(' ') === 'restart pds1',
     ),
   ).toBe(true)
   const definition = JSON.parse(
@@ -87,16 +87,23 @@ it('revokes the test webapp grant before releasing the denied browser request', 
       'utf8',
     ),
   )
-  expect(definition.services[0].buildArguments).toContainEqual({
-    name: 'VITE_ATPROTO_HANDLE_RESOLVER',
-    source: { kind: 'host-url', host: 'pds-space1' },
+  expect(definition.services[0]).toEqual({
+    service: 'feed-errors-webapp',
+    environment: [],
   })
+  const compose = await readFile(
+    join(sandboxDirectory, 'stacks/feed-errors-webapp.yaml'),
+    'utf8',
+  )
+  expect(compose).toContain(
+    'VITE_ATPROTO_HANDLE_RESOLVER: https://pds1.atmosbox.test',
+  )
   const revocation = runCommand.mock.calls.find(([, args]) =>
     args.includes('exec'),
   )
   expect(revocation?.[1]).toEqual(
     expect.arrayContaining([
-      'pds-space1',
+      'pds1',
       did,
       'https://webapp-e2e.atmosbox.internal/client-metadata.json',
     ]),
@@ -105,7 +112,7 @@ it('revokes the test webapp grant before releasing the denied browser request', 
   expect(command.slice(command.indexOf('exec'))).toEqual([
     'exec',
     '-T',
-    'pds-space1',
+    'pds1',
     'node',
     '-e',
     expect.stringContaining('DELETE FROM token WHERE did = ? AND clientId = ?'),

@@ -298,11 +298,7 @@ pin changes.
    ```
 
 5. **Check the sandbox pin and declaration fixture.** The disposable sandbox
-   verifies that AiaB pins `pds-space1` to the published digest recorded above, and the
-   Deno suite pins the same published image. The reference PDS is built
-   separately from the manifest source. If either pin changes, repeat the URI
-   probe and migration rehearsal, and check whether the declaration fixture's
-   `name` and `title` fields remain compatible with that host.
+   verifies that AiaB `v1.0.0` pins `pds1` to its spaces-capable PDS digest (`sources.json` `atmosphereInABox.pdsImage`), `feedgen-ng-e2e.yaml` pins `feedgen-e2e-pds-ordinary` to the pre-spaces ordinary PDS digest, and the Deno suite pins the published spaces image. The reference PDS is built separately from the manifest source. If any pin changes, repeat the URI probe and migration rehearsal, and check whether the declaration fixture's `name` and `title` fields remain compatible with that host.
 
 6. **Commit, and get the review receipt for that commit.** Steps 2, 3 and 5
    edit the checkout, and the runner needs a clean checkout at a committed SHA and a
