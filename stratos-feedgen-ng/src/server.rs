@@ -30,6 +30,7 @@ mod authorization;
 mod blob;
 mod feed;
 mod identity;
+mod posts;
 mod response;
 
 use authorization::ensure_viewer_authorization;
@@ -40,6 +41,7 @@ use feed::{feed_error, get_feed};
 use identity::{
     describe_feed, did_document, feed_describe_feed, feed_did_document, feed_health, health,
 };
+use posts::get_posts;
 use response::{current_timestamp, private_bytes, private_json, xrpc_error};
 
 pub(super) struct ServerState {
@@ -175,6 +177,7 @@ fn router_with_feed_with_request_limit(
         )
         .route("/xrpc/zone.stratos.feedgen.getFeed", get(get_feed))
         .route("/xrpc/zone.stratos.feedgen.getBlob", get(get_blob))
+        .route("/xrpc/zone.stratos.feedgen.getPosts", get(get_posts))
         .with_state(state)
         .layer(middleware::from_fn_with_state(
             telemetry,
@@ -200,6 +203,7 @@ async fn record_http_request(
         "/xrpc/zone.stratos.feedgen.describeFeed" => "/xrpc/zone.stratos.feedgen.describeFeed",
         "/xrpc/zone.stratos.feedgen.getFeed" => "/xrpc/zone.stratos.feedgen.getFeed",
         "/xrpc/zone.stratos.feedgen.getBlob" => "/xrpc/zone.stratos.feedgen.getBlob",
+        "/xrpc/zone.stratos.feedgen.getPosts" => "/xrpc/zone.stratos.feedgen.getPosts",
         _ => "/unmatched",
     };
     let timer = telemetry.begin_http_request();

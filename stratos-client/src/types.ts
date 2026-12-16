@@ -97,4 +97,5 @@ export interface StratosScopes {
   post: string
   getFeed: string
   getBlob: string
+  getPosts: string
 }

@@ -7,8 +7,9 @@ use crate::{
     space_ops::ChangeSet,
     store::{
         ActorEnrollment, ActorPage, ActorSyncState, EncryptedStore, EnrollmentReconciliation,
-        FeedPage, LabelPageEffects, LabelScopeAlignment, PdsSpaceMember, ProjectionCompaction,
-        StoreError, StoreInterrupt, VerifiedSpaceBase, VerifiedSpaceRecord, VerifiedSpaceTarget,
+        FeedPage, FeedPost, InteractionSummary, LabelPageEffects, LabelScopeAlignment,
+        PdsSpaceMember, ProjectionCompaction, StoreError, StoreInterrupt, VerifiedSpaceBase,
+        VerifiedSpaceRecord, VerifiedSpaceTarget,
     },
 };
 use std::collections::BTreeSet;
@@ -25,6 +26,16 @@ pub struct ReadRequest<'a> {
     pub now: u64,
     pub cursor: Option<&'a FeedCursor>,
     pub limit: u16,
+    pub as_of: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct PostsReadRequest<'a> {
+    pub viewer: &'a str,
+    pub boundaries: &'a [String],
+    pub uris: &'a [String],
+    pub authority_expires_at: u64,
+    pub now: u64,
     pub as_of: &'a str,
 }
 
@@ -378,6 +389,48 @@ impl ProjectionReader {
             page.summaries.entry(uri).or_default().reply_count = count;
         }
         Ok(Some((token, page)))
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn prepare_posts(
+        &self,
+        request: PostsReadRequest<'_>,
+    ) -> Result<
+        Option<(
+            ReadToken,
+            Vec<FeedPost>,
+            std::collections::BTreeMap<String, InteractionSummary>,
+        )>,
+        StoreError,
+    > {
+        let Some(token) = self.admission.begin_boundaries(
+            Some(request.viewer),
+            request.boundaries,
+            request.authority_expires_at,
+            request.now,
+        ) else {
+            return Ok(None);
+        };
+        let posts =
+            self.store
+                .get_posts_by_uris(request.uris, request.boundaries, request.as_of)?;
+        let post_uris = posts
+            .iter()
+            .map(|post| post.uri.clone())
+            .collect::<Vec<_>>();
+        let mut summaries = self.store.interaction_summaries_for_boundaries(
+            request.boundaries,
+            Some(request.viewer),
+            &post_uris,
+            request.as_of,
+        )?;
+        for (uri, count) in
+            self.store
+                .reply_counts_for_boundaries(request.boundaries, &post_uris, request.as_of)?
+        {
+            summaries.entry(uri).or_default().reply_count = count;
+        }
+        Ok(Some((token, posts, summaries)))
     }
     pub fn prepare_blob(
         &self,

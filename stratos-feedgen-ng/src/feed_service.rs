@@ -5,7 +5,7 @@ use crate::{
     cursor::FeedCursor,
     feeds::FeedRegistry,
     identifier::RecordUri,
-    service::{ProjectionReader, ReadRequest},
+    service::{PostsReadRequest, ProjectionReader, ReadRequest},
     store::StoreError,
 };
 
@@ -37,6 +37,11 @@ pub struct FeedResponse {
 #[derive(Serialize)]
 pub struct FeedViewPost {
     pub post: PostView,
+}
+
+#[derive(Serialize)]
+pub struct PostsResponse {
+    pub posts: Vec<PostView>,
 }
 
 #[derive(Serialize)]
@@ -83,10 +88,10 @@ struct StoredBlobReference {
     mime_type: Option<String>,
 }
 
-struct BlobUrlBuilder(Url);
+pub(crate) struct BlobUrlBuilder(Url);
 
 impl BlobUrlBuilder {
-    fn new(base_url: &str) -> Result<Self, FeedServiceError> {
+    pub(crate) fn new(base_url: &str) -> Result<Self, FeedServiceError> {
         let base_url = Url::parse(base_url).map_err(|_| FeedServiceError::InvalidProjection)?;
         if !matches!(base_url.scheme(), "http" | "https")
             || base_url.host_str().is_none()
@@ -187,6 +192,60 @@ impl<'a> FeedService<'a> {
             .ok_or(FeedServiceError::FeedNotReady)
     }
 
+    pub(crate) fn serve_posts_serialized(
+        &self,
+        authorization: ViewerAuthorization<'_>,
+        uris: &[String],
+        now: u64,
+        as_of: &str,
+        blob_base_url: &str,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let blob_urls = BlobUrlBuilder::new(blob_base_url)?;
+        let mut visible_boundaries: Vec<String> = self
+            .feeds
+            .list()
+            .filter(|feed| {
+                authorization
+                    .boundaries
+                    .iter()
+                    .any(|boundary| boundary == &feed.boundary)
+            })
+            .map(|feed| feed.boundary.clone())
+            .collect();
+        visible_boundaries.sort_unstable();
+        visible_boundaries.dedup();
+        let Some((token, posts, mut summaries)) = self
+            .reader
+            .prepare_posts(PostsReadRequest {
+                viewer: authorization.did,
+                boundaries: &visible_boundaries,
+                uris,
+                authority_expires_at: authorization.expires_at,
+                now,
+                as_of,
+            })
+            .map_err(FeedServiceError::Store)?
+        else {
+            return Err(FeedServiceError::FeedNotReady);
+        };
+        let response = PostsResponse {
+            posts: posts
+                .into_iter()
+                .map(|post| {
+                    let summary = summaries.remove(&post.uri).unwrap_or_default();
+                    to_post_view(post, summary, &visible_boundaries, &blob_urls)
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        let post_count = response.posts.len();
+        let response =
+            serde_json::to_vec(&response).map_err(|_| FeedServiceError::InvalidProjection)?;
+        self.reader
+            .release(token, response, now)
+            .map(|response| (response, post_count))
+            .ok_or(FeedServiceError::FeedNotReady)
+    }
+
     fn prepare(
         &self,
         authorization: ViewerAuthorization<'_>,
@@ -245,30 +304,39 @@ fn to_feed_view_post(
     viewer_boundaries: &[String],
     blob_urls: &BlobUrlBuilder,
 ) -> Result<FeedViewPost, FeedServiceError> {
-    let blobs = blob_views(&post, blob_urls);
     Ok(FeedViewPost {
-        post: PostView {
-            uri: post.uri,
-            cid: post.cid,
-            author: AuthorView {
-                did: post.author_did,
-            },
-            record: serde_json::from_slice(&post.record_json)
-                .map_err(|_| FeedServiceError::InvalidProjection)?,
-            blobs,
-            indexed_at: post.indexed_at,
-            boundaries: post
-                .boundaries
-                .into_iter()
-                .filter(|boundary| viewer_boundaries.contains(boundary))
-                .collect(),
-            like_count: summary.like_count,
-            repost_count: summary.repost_count,
-            reply_count: summary.reply_count,
-            viewer: ViewerState {
-                like: summary.viewer_like,
-                repost: summary.viewer_repost,
-            },
+        post: to_post_view(post, summary, viewer_boundaries, blob_urls)?,
+    })
+}
+
+pub(crate) fn to_post_view(
+    post: crate::store::FeedPost,
+    summary: crate::store::InteractionSummary,
+    visible_boundaries: &[String],
+    blob_urls: &BlobUrlBuilder,
+) -> Result<PostView, FeedServiceError> {
+    let blobs = blob_views(&post, blob_urls);
+    Ok(PostView {
+        uri: post.uri,
+        cid: post.cid,
+        author: AuthorView {
+            did: post.author_did,
+        },
+        record: serde_json::from_slice(&post.record_json)
+            .map_err(|_| FeedServiceError::InvalidProjection)?,
+        blobs,
+        indexed_at: post.indexed_at,
+        boundaries: post
+            .boundaries
+            .into_iter()
+            .filter(|boundary| visible_boundaries.contains(boundary))
+            .collect(),
+        like_count: summary.like_count,
+        repost_count: summary.repost_count,
+        reply_count: summary.reply_count,
+        viewer: ViewerState {
+            like: summary.viewer_like,
+            repost: summary.viewer_repost,
         },
     })
 }
@@ -1068,5 +1136,202 @@ mod tests {
         let (after_delete, _) = serve_as(&lifecycle, FAYE);
         assert_eq!(after_delete["feed"].as_array().unwrap().len(), 1);
         assert_eq!(after_delete["feed"][0]["post"]["replyCount"], 0);
+    }
+
+    #[test]
+    fn serve_posts_handles_mixed_custody_order_boundary_filtering_and_readiness() {
+        let lifecycle = serving_lifecycle(&[FAYE, JET]);
+        let feeds = FeedRegistry::new([
+            FeedDescription {
+                id: "bebop".to_owned(),
+                boundary: "bebop".to_owned(),
+                display_name: None,
+                description: None,
+            },
+            FeedDescription {
+                id: "swordfish".to_owned(),
+                boundary: "swordfish".to_owned(),
+                display_name: None,
+                description: None,
+            },
+        ])
+        .unwrap();
+        let stratos_uri = "at://did:plc:spike/zone.stratos.feed.post/see-you";
+        let unserved_uri = "at://did:plc:spike/zone.stratos.feed.post/red-tail-only";
+        let takedown_uri = "at://did:plc:spike/zone.stratos.feed.post/taken-down";
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: stratos_uri.to_owned(),
+                        boundaries: vec!["bebop".to_owned(), "red-tail".to_owned()],
+                        blob_refs_json: serde_json::to_vec(&serde_json::json!([
+                            {
+                                "cid": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+                                "mimeType": "image/png"
+                            }
+                        ]))
+                        .unwrap(),
+                        ..reader_post()
+                    },
+                    ProjectionPost {
+                        uri: unserved_uri.to_owned(),
+                        cid: "bafyunserved".to_owned(),
+                        sort_at: "2026-09-21T01:05:00.000Z".to_owned(),
+                        boundaries: vec!["red-tail".to_owned()],
+                        ..reader_post()
+                    },
+                    ProjectionPost {
+                        uri: takedown_uri.to_owned(),
+                        cid: "bafytakedown".to_owned(),
+                        sort_at: "2026-09-21T01:06:00.000Z".to_owned(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:06:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        // Take down takedown_uri.
+        lifecycle
+            .apply_label_page(
+                &crate::moderation_label::LabelPage {
+                    cursor: 1,
+                    skipped_subjects: 0,
+                    labels: vec![crate::moderation_label::ModerationLabel {
+                        seq: 1,
+                        subject: crate::moderation_label::LabelSubject::Record {
+                            uri: takedown_uri.to_owned(),
+                            author_did: SPIKE.to_owned(),
+                        },
+                        neg: false,
+                    }],
+                },
+                "2026-09-21T01:07:00.000Z",
+            )
+            .unwrap();
+        lifecycle.mark_labels_current();
+
+        // Add a PDS-custody post via verified space promotion on boundary "did:web:stratos.example.test/bebop"?
+        // Note: feedgen feeds above use bare boundary "bebop", and SpaceUri requires authority/bebop.
+        // We also test space post in server/tests.rs & store/read.rs; here add two replies across visible boundaries
+        // to verify replyCount deduplicates and zero-like posts still report replyCount.
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: JET.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: "at://did:plc:jetblack/zone.stratos.feed.post/reply-both".to_owned(),
+                    author_did: JET.to_owned(),
+                    cid: "bafyjet".to_owned(),
+                    sort_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                    indexed_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                    retained_at: LIVE_UNTIL.to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Both",
+                        "reply": {
+                            "parent": { "uri": stratos_uri, "cid": "bafyreia" },
+                            "root": { "uri": stratos_uri, "cid": "bafyreia" }
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned(), "swordfish".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        // Give FAYE both "bebop" and "swordfish" (plus unserved "red-tail").
+        lifecycle
+            .apply_viewer_authorization(
+                AuthorityGrant {
+                    did: FAYE.to_owned(),
+                    boundaries: vec![
+                        "bebop".to_owned(),
+                        "swordfish".to_owned(),
+                        "red-tail".to_owned(),
+                    ],
+                    expires_at: NOW + 60,
+                },
+                NOW,
+            )
+            .unwrap();
+
+        let missing_uri = "at://did:plc:ed/zone.stratos.feed.post/none";
+        let (bytes, count) = lifecycle
+            .serve_viewer_posts(
+                FAYE,
+                &feeds,
+                &[
+                    missing_uri.to_owned(),
+                    unserved_uri.to_owned(),
+                    takedown_uri.to_owned(),
+                    stratos_uri.to_owned(),
+                ],
+                NOW,
+                AS_OF,
+                "https://feedgen.example.test",
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let posts = response["posts"].as_array().unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0]["uri"], stratos_uri);
+        assert_eq!(posts[0]["boundaries"], serde_json::json!(["bebop"]));
+        assert_eq!(posts[0]["likeCount"], 0);
+        assert_eq!(posts[0]["repostCount"], 0);
+        assert_eq!(posts[0]["replyCount"], 1);
+        assert!(posts[0]["blobs"].as_array().is_some_and(|b| b.len() == 1));
+
+        // Ready viewer with empty overlap gets { "posts": [] }.
+        lifecycle
+            .apply_viewer_authorization(
+                AuthorityGrant {
+                    did: ED.to_owned(),
+                    boundaries: vec!["red-tail".to_owned()],
+                    expires_at: NOW + 60,
+                },
+                NOW,
+            )
+            .unwrap();
+        let (empty_bytes, empty_count) = lifecycle
+            .serve_viewer_posts(
+                ED,
+                &feeds,
+                &[stratos_uri.to_owned()],
+                NOW,
+                AS_OF,
+                "https://feedgen.example.test",
+            )
+            .unwrap();
+        assert_eq!(empty_count, 0);
+        let empty_json: serde_json::Value = serde_json::from_slice(&empty_bytes).unwrap();
+        assert_eq!(empty_json, serde_json::json!({ "posts": [] }));
+
+        // Unready feedgen returns FeedNotReady.
+        lifecycle.mark_read_unavailable();
+        assert!(matches!(
+            lifecycle.serve_viewer_posts(
+                ED,
+                &feeds,
+                &[stratos_uri.to_owned()],
+                NOW,
+                AS_OF,
+                "https://feedgen.example.test",
+            ),
+            Err(FeedServiceError::FeedNotReady)
+        ));
     }
 }

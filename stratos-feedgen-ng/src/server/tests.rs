@@ -341,6 +341,7 @@ fn authenticated_router_with_request_limit(
         [
             "zone.stratos.feedgen.getFeed".to_owned(),
             "zone.stratos.feedgen.getBlob".to_owned(),
+            "zone.stratos.feedgen.getPosts".to_owned(),
         ],
         resolver,
     );
@@ -1168,4 +1169,339 @@ async fn rejects_invalid_feed_filter_before_request_permits() {
     let body: serde_json::Value =
         serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["error"], "InvalidRequest");
+}
+
+#[tokio::test]
+async fn get_posts_serves_mixed_custody_in_order_dedups_and_omits_blobs_on_space_posts() {
+    use crate::{
+        readiness::ReconciliationOutcome,
+        space_mac::MacVerifiedCommit,
+        space_record::{encode_record, record_cid},
+        space_set_hash::{RecordPath, SetHashState, set_hash_element},
+        store::{PdsSpaceMember, VerifiedSpaceRecord, VerifiedSpaceTarget},
+    };
+
+    let boundary = "did:web:stratos.example.test/bebop";
+    let space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+    let key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60;
+
+    let readiness = Arc::new(Mutex::new(FeedReadinessGate::default()));
+    let mut store = EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap();
+    let stratos_uri = "at://did:plc:spike/zone.stratos.feed.post/swordfish";
+    let blob_cid_val = blob_cid(b"bell peppers");
+    store
+        .apply_actor_page(ActorPage {
+            authority_did: "did:web:stratos.example.test".to_owned(),
+            actor_did: "did:plc:spike".to_owned(),
+            sequence: 1,
+            upserts: vec![ProjectionPost {
+                uri: stratos_uri.to_owned(),
+                author_did: "did:plc:spike".to_owned(),
+                cid: "bafyspike".to_owned(),
+                sort_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                indexed_at: "1998-04-03T00:00:01.000Z".to_owned(),
+                retained_at: "2998-04-04T00:00:00.000Z".to_owned(),
+                record_json: br#"{"$type":"zone.stratos.feed.post","text":"Bang"}"#.to_vec(),
+                blob_refs_json: serde_json::to_vec(&serde_json::json!([
+                    { "cid": blob_cid_val, "mimeType": "image/png" }
+                ]))
+                .unwrap(),
+                boundaries: vec![boundary.to_owned()],
+            }],
+            deletes: Vec::new(),
+            updated_at: "1998-04-03T00:00:01.000Z".to_owned(),
+            interactions: crate::store::InteractionChanges::default(),
+        })
+        .unwrap();
+
+    let lifecycle = Arc::new(ControlLifecycle::new(
+        ProjectionReader::new(store),
+        Arc::clone(&readiness),
+    ));
+    lifecycle
+        .replace_pds_space_members(
+            boundary,
+            vec![PdsSpaceMember {
+                did: "did:plc:jetblack".to_owned(),
+            }],
+            "1998-04-03T00:00:00.000Z",
+        )
+        .unwrap();
+    let mut state = SetHashState::empty();
+    let path = RecordPath::parse("zone.stratos.feed.post", "hammerhead").unwrap();
+    let value = serde_json::json!({
+        "$type": "zone.stratos.feed.post",
+        "text": "Hammerhead",
+        "createdAt": "1998-04-03T00:00:02.000Z"
+    });
+    let cid = record_cid(&encode_record(&value).unwrap());
+    state.add(&set_hash_element(&path, &cid));
+    let target = VerifiedSpaceTarget {
+        boundary: boundary.to_owned(),
+        space_uri: space.to_owned(),
+        actor_did: "did:plc:jetblack".to_owned(),
+        host: "https://pds.example.test".to_owned(),
+        generation: lifecycle
+            .pds_member_generation(boundary, "did:plc:jetblack")
+            .unwrap()
+            .unwrap(),
+    };
+    let commit =
+        MacVerifiedCommit::for_tests("did:plc:jetblack", space, "3jzfcijpj2z2a", state.digest());
+    lifecycle
+        .replace_verified_space_repo(
+            &target,
+            &commit,
+            &[VerifiedSpaceRecord {
+                path,
+                cid,
+                value: Some(value),
+            }],
+            "2998-04-04T00:00:00.000Z",
+            "1998-04-03T00:00:02.000Z",
+        )
+        .unwrap();
+    let space_uri = format!("{space}/did:plc:jetblack/zone.stratos.feed.post/hammerhead");
+
+    lifecycle
+        .apply_viewer_authorization(
+            crate::authorization::ViewerAuthorization {
+                did: "did:plc:faye".to_owned(),
+                boundaries: vec![boundary.to_owned()],
+                expires_at: u64::MAX,
+            },
+            1,
+        )
+        .unwrap();
+    lifecycle.session_established();
+    lifecycle.mark_labels_current();
+    let generation = lifecycle.begin_reconciliation();
+    assert!(lifecycle.complete_reconciliation(
+        generation,
+        ReconciliationOutcome {
+            errors: 0,
+            truncated: false,
+        },
+    ));
+
+    let feeds = FeedRegistry::new([FeedDescription {
+        id: "bebop".to_owned(),
+        boundary: boundary.to_owned(),
+        display_name: Some("Bebop".to_owned()),
+        description: None,
+    }])
+    .unwrap();
+    let resolver: Arc<dyn IdentityKeyResolver> = Arc::new(StaticResolver(did_key(&key)));
+    let verifier = FeedRequestVerifier::new(
+        "did:web:feedgen.example.test",
+        ["zone.stratos.feedgen.getPosts".to_owned()],
+        resolver,
+    );
+    let app = router_with_feed_with_request_limit(
+        ServerState {
+            config: config(),
+            feeds,
+            readiness,
+            pds_space_sync: None,
+        },
+        Arc::clone(&lifecycle),
+        verifier,
+        super::MAX_CONCURRENT_FEED_REQUESTS,
+        None,
+        None,
+        Arc::new(FeedTelemetry::disabled()),
+    );
+
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("uris", &space_uri)
+        .append_pair("uris", stratos_uri)
+        .append_pair("uris", &space_uri)
+        .finish();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/xrpc/zone.stratos.feedgen.getPosts?{query}"))
+                .header(
+                    "authorization",
+                    format!(
+                        "Bearer {}",
+                        jwt_for(&key, expires_at, "zone.stratos.feedgen.getPosts")
+                    ),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    assert_eq!(response.headers()["vary"], "Authorization");
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let posts = body["posts"].as_array().unwrap();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[0]["uri"], space_uri);
+    assert!(posts[0].get("blobs").is_none());
+    assert_eq!(posts[1]["uri"], stratos_uri);
+    assert!(posts[1]["blobs"].as_array().is_some_and(|b| b.len() == 1));
+
+    // When feedgen becomes unready, getPosts returns 503 FeedNotReady.
+    lifecycle.mark_read_unavailable();
+    let unready_response = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/xrpc/zone.stratos.feedgen.getPosts?{query}"))
+                .header(
+                    "authorization",
+                    format!(
+                        "Bearer {}",
+                        jwt_for(&key, expires_at, "zone.stratos.feedgen.getPosts")
+                    ),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unready_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn get_posts_rejects_invalid_queries_and_enforces_per_route_lxm() {
+    let key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60;
+    let app = authenticated_router(&key);
+    let posts_jwt = format!(
+        "Bearer {}",
+        jwt_for(&key, expires_at, "zone.stratos.feedgen.getPosts")
+    );
+    let feed_jwt = format!(
+        "Bearer {}",
+        jwt_for(&key, expires_at, "zone.stratos.feedgen.getFeed")
+    );
+
+    let legacy_uri = "at://did:web:stratos.example.test/space/zone.stratos.space.feed/bebop/did:plc:spike/zone.stratos.feed.post/legacy";
+    let too_many_unique = (0..26)
+        .map(|i| format!("uris=at://did:plc:spike/zone.stratos.feed.post/{i}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let too_many_duplicate = std::iter::repeat_n(
+        "uris=at://did:plc:spike/zone.stratos.feed.post/swordfish",
+        26,
+    )
+    .collect::<Vec<_>>()
+    .join("&");
+
+    for query in [
+        "".to_owned(),
+        "?".to_owned(),
+        "?feed=bebop".to_owned(),
+        "?uris=".to_owned(),
+        "?uris=not-a-uri".to_owned(),
+        format!("?uris={legacy_uri}"),
+        format!("?{too_many_unique}"),
+        format!("?{too_many_duplicate}"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/xrpc/zone.stratos.feedgen.getPosts{query}"))
+                    .header("authorization", &posts_jwt)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "query={query}");
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+    }
+
+    // Wrong lxm on getPosts -> 401 BadJwtLexiconMethod.
+    let wrong_on_posts = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.getPosts?uris=at://did:plc:spike/zone.stratos.feed.post/a")
+                .header("authorization", &feed_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_on_posts.status(), StatusCode::UNAUTHORIZED);
+    let wrong_posts_body: serde_json::Value = serde_json::from_slice(
+        &wrong_on_posts
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(wrong_posts_body["error"], "BadJwtLexiconMethod");
+
+    // getPosts lxm on getFeed and getBlob -> 401 BadJwtLexiconMethod.
+    let wrong_on_feed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.getFeed?feed=bebop")
+                .header("authorization", &posts_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_on_feed.status(), StatusCode::UNAUTHORIZED);
+
+    let blobs = Arc::new(
+        BlobService::new(
+            Arc::new(Mutex::new(
+                BlobCache::new(1024, Duration::from_secs(60)).unwrap(),
+            )),
+            Arc::new(StaticBlobUpstream(b"space cowboy".to_vec())),
+            1,
+        )
+        .unwrap(),
+    );
+    let blob_app = authenticated_router_with_request_limit(
+        &key,
+        super::MAX_CONCURRENT_FEED_REQUESTS,
+        None,
+        Some(blobs),
+        Vec::new(),
+    );
+    let wrong_on_blob = blob_app
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.getBlob?uri=at://did:plc:spike/zone.stratos.feed.post/a&cid=bafy")
+                .header("authorization", &posts_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_on_blob.status(), StatusCode::UNAUTHORIZED);
+    let wrong_blob_body: serde_json::Value = serde_json::from_slice(
+        &wrong_on_blob
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(wrong_blob_body["error"], "BadJwtLexiconMethod");
 }

@@ -798,12 +798,13 @@ OAuth metadata and scope selector UI.
 
 ### Required scopes
 
-| Scope                                    | Description                         | Dependency                                    |
-| ---------------------------------------- | ----------------------------------- | --------------------------------------------- |
-| `repo:zone.stratos.actor.enrollment`     | Read/write enrollment records       | None                                          |
-| `repo:zone.stratos.feed.post`            | Read/write Stratos posts            | Requires `repo:zone.stratos.actor.enrollment` |
-| `rpc:zone.stratos.feedgen.getFeed?aud=*` | Call any feed generator's `getFeed` | None                                          |
-| `rpc:zone.stratos.feedgen.getBlob?aud=*` | Read authorized feed attachments    | None                                          |
+| Scope                                     | Description                          | Dependency                                    |
+| ----------------------------------------- | ------------------------------------ | --------------------------------------------- |
+| `repo:zone.stratos.actor.enrollment`      | Read/write enrollment records        | None                                          |
+| `repo:zone.stratos.feed.post`             | Read/write Stratos posts             | Requires `repo:zone.stratos.actor.enrollment` |
+| `rpc:zone.stratos.feedgen.getFeed?aud=*`  | Call any feed generator's `getFeed`  | None                                          |
+| `rpc:zone.stratos.feedgen.getBlob?aud=*`  | Read authorized feed attachments     | None                                          |
+| `rpc:zone.stratos.feedgen.getPosts?aud=*` | Call any feed generator's `getPosts` | None                                          |
 
 ### Feed response records
 
@@ -823,11 +824,15 @@ Render the response through a local object URL; a direct image URL cannot carry 
 Missing blob views retain the existing custody-specific client path. PDS blob support is not added by this endpoint.
 See [Private feed attachments](../docs/client/feedgen-blobs.md) for the full contract and cache limits.
 
-Each post view also has `likeCount` and `repostCount`, the number of members who like or
-repost the post in the feed's boundary. The Rust feed generator always returns both, with `0`
-when there are none. `viewer` holds `like` and `repost`, the URIs of the viewer's own like and
-repost records. A key is absent when the viewer has no such record. Use the rkey at the end of
-that URI to delete it with `deleteBoundaryRecord`.
+Each post view also has `likeCount`, `repostCount`, and `replyCount`, the number of members who
+like, repost, or reply directly to the post in the feed's boundary. The Rust feed generator always
+returns all three, with `0` when there are none. `viewer` holds `like` and `repost`, the URIs of
+the viewer's own like and repost records. A key is absent when the viewer has no such record. Use the
+rkey at the end of that URI to delete it with `deleteBoundaryRecord`.
+
+`zone.stratos.feedgen.getPosts` accepts 1–25 `uris` (each an `at://` or `at:space/` record URI) and
+returns matching boundary-scoped `postView` items in requested order, silently omitting missing,
+expired, taken-down, or unauthorized posts.
 
 ### Scope utilities
 
@@ -853,7 +858,8 @@ const scopes = buildStratosScopes()
 //     'repo:zone.stratos.actor.enrollment',
 //     'repo:zone.stratos.feed.post?action=create&action=delete',
 //     'rpc:zone.stratos.feedgen.getFeed?aud=*',
-//     'rpc:zone.stratos.feedgen.getBlob?aud=*']
+//     'rpc:zone.stratos.feedgen.getBlob?aud=*',
+//     'rpc:zone.stratos.feedgen.getPosts?aud=*']
 ```
 
 ### OAuth client metadata
@@ -862,7 +868,7 @@ Add scopes to your `oauth-client-metadata.json`:
 
 ```json
 {
-  "scope": "atproto repo:zone.stratos.actor.enrollment repo:zone.stratos.feed.post rpc:zone.stratos.feedgen.getFeed?aud=* rpc:zone.stratos.feedgen.getBlob?aud=*"
+  "scope": "atproto repo:zone.stratos.actor.enrollment repo:zone.stratos.feed.post rpc:zone.stratos.feedgen.getFeed?aud=* rpc:zone.stratos.feedgen.getBlob?aud=* rpc:zone.stratos.feedgen.getPosts?aud=*"
 }
 ```
 
