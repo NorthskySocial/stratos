@@ -8,6 +8,7 @@ import {
 import { StratosConfig, StratosValidationError } from '../types.js'
 import type { RepoRecord } from './base.js'
 import type { RecordRule, RecordRuleInput } from './registry.js'
+import { parseCanonicalRepoUri } from './subject.js'
 
 export const POST_COLLECTION = 'zone.stratos.feed.post'
 
@@ -108,21 +109,80 @@ export function assertNoCrossNamespaceEmbed(
       ? 'cannot embed bsky content'
       : 'cannot embed stratos content'
 
-  // Check direct record embeds
+  // Check direct record embeds and nested recordWithMedia embeds
   const recordEmbed = embed as {
-    record?: { uri?: string }
+    record?: { uri?: string; record?: { uri?: string } }
     media?: unknown
   }
 
-  const embeddedUri = recordEmbed.record?.uri
-  if (embeddedUri && isInvalidUri(embeddedUri)) {
-    throw new StratosValidationError(errorMessage, 'CrossNamespaceEmbed')
+  for (const embeddedUri of [
+    recordEmbed.record?.uri,
+    recordEmbed.record?.record?.uri,
+  ]) {
+    if (isInvalidUri(embeddedUri as string)) {
+      throw new StratosValidationError(errorMessage, 'CrossNamespaceEmbed')
+    }
   }
 
   // Check record-with-media embeds
   if (recordEmbed.media && typeof recordEmbed.media === 'object') {
     assertNoCrossNamespaceEmbed(recordEmbed.media, namespace)
   }
+}
+
+export type StratosEmbedPolicy = 'stratos-only' | 'allow-public-records'
+
+export function isCanonicalPublicBskyUri(uri: string): boolean {
+  const parsed = parseCanonicalRepoUri(uri)
+  return parsed !== null && parsed.collection.startsWith('app.bsky.')
+}
+
+/**
+ * Validates that an embed in a Stratos post obeys the configured embed policy.
+ *
+ * @param embed - The embed to validate
+ * @param policy - Whether only Stratos records are allowed or canonical public records too
+ * @throws StratosValidationError if the embed references a disallowed record
+ */
+export function assertStratosEmbedAllowed(
+  embed: unknown,
+  policy: StratosEmbedPolicy,
+): void {
+  if (policy !== 'stratos-only' && policy !== 'allow-public-records') {
+    throw new StratosValidationError(
+      `Unsupported embed policy: ${String(policy)}`,
+      'CrossNamespaceEmbed',
+    )
+  }
+
+  if (!embed) {
+    return
+  }
+
+  const recordEmbed = embed as {
+    record?: { uri?: unknown; record?: { uri?: unknown } }
+    media?: unknown
+  }
+
+  for (const uri of [
+    recordEmbed.record?.uri,
+    recordEmbed.record?.record?.uri,
+  ]) {
+    if (!isBskyUri(uri as string)) {
+      continue
+    }
+    if (
+      policy === 'stratos-only' ||
+      !isCanonicalPublicBskyUri(uri as string)
+    ) {
+      throw new StratosValidationError(
+        'cannot embed bsky content',
+        'CrossNamespaceEmbed',
+      )
+    }
+  }
+
+  assertStratosEmbedAllowed(recordEmbed.media, policy)
 }
 
 /**
@@ -188,7 +248,10 @@ function assertStratosPostValidation(
   }
 
   // 5. Validate cross-namespace isolation for embeds
-  assertNoCrossNamespaceEmbed(record.embed, 'stratos')
+  assertStratosEmbedAllowed(
+    record.embed,
+    config.allowPublicQuoteEmbeds ? 'allow-public-records' : 'stratos-only',
+  )
 }
 
 /**

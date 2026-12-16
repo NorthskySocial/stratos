@@ -2228,4 +2228,182 @@ mod tests {
         );
         assert!(matches!(bad_view, Err(FeedServiceError::InvalidProjection)));
     }
+
+    #[test]
+    fn preserves_public_quote_embeds_verbatim_for_both_custodies() {
+        let boundary = "did:web:stratos.example.test/bebop";
+        let feeds = FeedRegistry::new([FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: boundary.to_owned(),
+            display_name: Some("Bebop".to_owned()),
+            description: None,
+        }])
+        .unwrap();
+        let mut store = EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap();
+
+        let record_embed = serde_json::json!({
+            "$type": "zone.stratos.feed.post",
+            "text": "Quote public post",
+            "createdAt": "2026-09-21T01:00:00.000Z",
+            "embed": {
+                "$type": "app.bsky.embed.record",
+                "record": {
+                    "uri": "at://did:plc:spikespiegel/app.bsky.feed.post/3kpublic",
+                    "cid": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+                }
+            }
+        });
+        let record_with_media_embed = serde_json::json!({
+            "$type": "zone.stratos.feed.post",
+            "text": "Quote public post with media",
+            "createdAt": "2026-09-21T01:01:00.000Z",
+            "embed": {
+                "$type": "app.bsky.embed.recordWithMedia",
+                "record": {
+                    "$type": "app.bsky.embed.record",
+                    "record": {
+                        "uri": "at://did:plc:spikespiegel/app.bsky.feed.post/3kpublic",
+                        "cid": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+                    }
+                },
+                "media": {
+                    "$type": "app.bsky.embed.external",
+                    "external": {
+                        "uri": "https://bebop.example",
+                        "title": "Bebop",
+                        "description": "Space cowboy"
+                    }
+                }
+            }
+        });
+
+        let repo_uri_quote = "at://did:plc:spike/zone.stratos.feed.post/quote-repo";
+        let repo_uri_media = "at://did:plc:spike/zone.stratos.feed.post/quote-media-repo";
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:plc:stratos".to_owned(),
+                actor_did: "did:plc:spike".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: repo_uri_quote.to_owned(),
+                        author_did: "did:plc:spike".to_owned(),
+                        cid: "bafyreia0".to_owned(),
+                        sort_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                        indexed_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                        retained_at: "2026-09-22T01:00:00.000Z".to_owned(),
+                        record_json: serde_json::to_vec(&record_embed).unwrap(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![boundary.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: repo_uri_media.to_owned(),
+                        author_did: "did:plc:spike".to_owned(),
+                        cid: "bafyreia1".to_owned(),
+                        sort_at: "2026-09-21T01:01:00.000Z".to_owned(),
+                        indexed_at: "2026-09-21T01:01:00.000Z".to_owned(),
+                        retained_at: "2026-09-22T01:00:00.000Z".to_owned(),
+                        record_json: serde_json::to_vec(&record_with_media_embed).unwrap(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![boundary.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:02:00.000Z".to_owned(),
+                interactions: crate::store::InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let space = "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop";
+        store
+            .replace_pds_space_members(
+                boundary,
+                vec![crate::store::PdsSpaceMember {
+                    did: "did:plc:jetblack".to_owned(),
+                }],
+                "2026-09-21T00:00:00.000Z",
+            )
+            .unwrap();
+        let generation = store
+            .pds_member_generation(boundary, "did:plc:jetblack")
+            .unwrap()
+            .unwrap();
+        let target = crate::store::VerifiedSpaceTarget {
+            boundary: boundary.to_owned(),
+            space_uri: space.to_owned(),
+            actor_did: "did:plc:jetblack".to_owned(),
+            host: "https://pds.example.test".to_owned(),
+            generation,
+        };
+        let mut state = crate::space_set_hash::SetHashState::empty();
+        let mut make_space_record = |rkey: &str, value: serde_json::Value| {
+            let path =
+                crate::space_set_hash::RecordPath::parse("zone.stratos.feed.post", rkey).unwrap();
+            let bytes = crate::space_record::encode_record(&value).unwrap();
+            let cid = crate::space_record::record_cid(&bytes);
+            state.add(&crate::space_set_hash::set_hash_element(&path, &cid));
+            crate::store::VerifiedSpaceRecord {
+                path,
+                cid,
+                value: Some(value),
+            }
+        };
+        let space_records = vec![
+            make_space_record("quote-media-space", record_with_media_embed.clone()),
+            make_space_record("quote-space", record_embed.clone()),
+        ];
+        let commit = crate::space_mac::MacVerifiedCommit::for_tests(
+            "did:plc:jetblack",
+            space,
+            "3jzfcijpj2z2a",
+            state.digest(),
+        );
+        store
+            .replace_verified_space_repo(
+                &target,
+                &commit,
+                &space_records,
+                "2026-09-22T01:00:00.000Z",
+                "2026-09-21T01:03:00.000Z",
+            )
+            .unwrap();
+
+        let mut reader = ProjectionReader::new(store);
+        reader.establish_session();
+        let service = FeedService::new(&feeds, &reader);
+        let boundaries = [boundary.to_owned()];
+
+        let response = service
+            .serve(
+                ViewerAuthorization {
+                    did: "did:plc:faye",
+                    boundaries: &boundaries,
+                    expires_at: NOW + 60,
+                },
+                query("bebop", None),
+            )
+            .unwrap();
+
+        let expected = [
+            (repo_uri_quote, &record_embed),
+            (repo_uri_media, &record_with_media_embed),
+            (
+                "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop/did:plc:jetblack/zone.stratos.feed.post/quote-space",
+                &record_embed,
+            ),
+            (
+                "at:space/did:web:stratos.example.test/zone.stratos.space.feed/bebop/did:plc:jetblack/zone.stratos.feed.post/quote-media-space",
+                &record_with_media_embed,
+            ),
+        ];
+        assert_eq!(response.feed.len(), 4);
+        for (uri, expected_record) in expected {
+            let item = response
+                .feed
+                .iter()
+                .find(|entry| entry.post.uri == uri)
+                .expect("post present in feed");
+            assert_eq!(&item.post.record, expected_record);
+        }
+    }
 }

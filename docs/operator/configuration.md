@@ -115,6 +115,19 @@ For mixed-mode custody, set `FEEDGEN_DISABLED_COLLECTIONS` on `stratos-feedgen-n
 to the same value so `pds`-custody writes to that collection are ignored on
 ingest and pre-existing rows are suppressed on reads.
 
+### Public quote embeds
+
+```bash
+STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS=false
+```
+
+`STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS` defaults to `false`. When `false`,
+`zone.stratos.feed.post` records cannot embed `app.bsky.*` records. When set
+to `true`, Community posts may embed canonical public `at://` records (such as
+quotes of public Bluesky posts via `app.bsky.embed.record` or
+`app.bsky.embed.recordWithMedia`). Replies to public posts and public posts
+embedding Stratos records stay unconditionally forbidden.
+
 ## Service enrollments
 
 A service enrollment gives a downstream service, such as the feed generator,

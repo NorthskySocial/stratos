@@ -109,6 +109,8 @@ type HarnessStorage =
 export interface WriteHarnessOptions {
   /** Replaces the silent logger, for tests that read what the service logs. */
   logger?: Logger
+  /** Enables canonical public quote embeds on the test service. */
+  allowPublicQuoteEmbeds?: boolean
 }
 
 export function startSqliteWriteHarness(
@@ -172,6 +174,9 @@ async function startWriteHarness(
         ],
         reservedDomain: HARNESS_GENERAL,
         devMode: true,
+        ...(options.allowPublicQuoteEmbeds === undefined
+          ? {}
+          : { allowPublicQuoteEmbeds: options.allowPublicQuoteEmbeds }),
       },
       adminDids: [ADMIN_DID],
     },
