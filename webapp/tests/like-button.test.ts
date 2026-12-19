@@ -319,7 +319,9 @@ describe('LikeButton.svelte', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Like' }))
 
     await waitFor(() =>
-      expect(screen.getByText(/Could not like the post/i)).toBeInTheDocument(),
+      expect(
+        screen.getByText(/Could not check private like permission/i),
+      ).toBeInTheDocument(),
     )
     expect(responder.requests).toEqual([])
     expect(screen.getByText('2 likes')).toBeInTheDocument()

@@ -54,9 +54,15 @@
     return post.boundaries.length === 1 ? post.boundaries[0] : undefined
   }
 
+  const SCOPE_UNAVAILABLE_MESSAGE =
+    'Could not check private like permission. Try again.'
+
   function describeFailure(err: unknown): string {
     if (err instanceof ScopeUpgradeRequiredError) {
       return 'Sign out and authorize the app again to like posts.'
+    }
+    if (err instanceof Error && err.message === SCOPE_UNAVAILABLE_MESSAGE) {
+      return SCOPE_UNAVAILABLE_MESSAGE
     }
     return 'Could not like the post. Try again.'
   }
@@ -77,7 +83,7 @@
       throw new ScopeUpgradeRequiredError(403, 'Missing space write scope')
     }
     if (scopeStatus === 'unavailable') {
-      throw new Error('Could not check private like permission. Try again.')
+      throw new Error(SCOPE_UNAVAILABLE_MESSAGE)
     }
   }
 

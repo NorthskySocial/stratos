@@ -367,7 +367,13 @@ describe('boundary write helpers', () => {
   })
 
   it('defaults validate to false on pds createBoundaryRecord for likes of space posts and honors explicit validate', async () => {
-    reply = { status: 200, body: { uri: `${SPACE_URI}/${MEMBER_DID}/app.bsky.feed.like/3kunit01`, cid: 'c' } }
+    reply = {
+      status: 200,
+      body: {
+        uri: `${SPACE_URI}/${MEMBER_DID}/app.bsky.feed.like/3kunit01`,
+        cid: 'c',
+      },
+    }
     const likeRecord = {
       $type: 'app.bsky.feed.like',
       subject: {
@@ -401,11 +407,9 @@ describe('boundary write helpers', () => {
       record: likeRecord,
     })
 
-    expect(captured.map((req) => (req.body as { validate?: boolean }).validate)).toEqual([
-      false,
-      true,
-      true,
-    ])
+    expect(
+      captured.map((req) => (req.body as { validate?: boolean }).validate),
+    ).toEqual([false, true, true])
   })
 })
 

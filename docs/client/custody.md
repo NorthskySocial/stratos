@@ -253,13 +253,13 @@ you offer a PDS-custody write.
 The webapp does its OAuth and DPoP work through
 `@northskysocial/stratos-browser`. It wraps `@atproto/oauth-client-browser`.
 
-| Export                 | Purpose                                                                                                   |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `createBrowserAuth`    | Builds the OAuth client. Returns `init`, `signIn`, `signOut`, `getSession`, `hasScope`, `getScopeStatus`. |
+| Export                 | Purpose                                                                                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createBrowserAuth`    | Builds the OAuth client. Returns `init`, `signIn`, `signOut`, `getSession`, `hasScope`, `getScopeStatus`.                                                 |
 | `buildSpaceWriteScope` | Builds the space scope string. Default collection is `zone.stratos.feed.post` (pass `collections` for multiple); default actions are `read` and `create`. |
-| `createServiceFetch`   | Routes a session's DPoP fetch to another service. Retries once on a DPoP nonce challenge.                 |
-| `createServiceAgent`   | Returns an `@atproto/api` `Agent` on that fetch, with the Stratos lexicons registered.                    |
-| `configureAgent`       | Registers the Stratos lexicons on an existing `Agent`.                                                    |
+| `createServiceFetch`   | Routes a session's DPoP fetch to another service. Retries once on a DPoP nonce challenge.                                                                 |
+| `createServiceAgent`   | Returns an `@atproto/api` `Agent` on that fetch, with the Stratos lexicons registered.                                                                    |
+| `configureAgent`       | Registers the Stratos lexicons on an existing `Agent`.                                                                                                    |
 
 This is the webapp's setup, reduced to its required fields:
 
@@ -273,7 +273,10 @@ import { buildStratosScopes } from '@northskysocial/stratos-client'
 
 const STRATOS_URL = 'https://stratos.example.com'
 const STRATOS_DID = 'did:web:stratos.example.com'
-const SPACE_COLLECTIONS = ['zone.stratos.feed.post', 'app.bsky.feed.like'] as const
+const SPACE_COLLECTIONS = [
+  'zone.stratos.feed.post',
+  'app.bsky.feed.like',
+] as const
 const SPACE_ACTIONS = ['read', 'create', 'delete'] as const
 
 const isLoopback = () => window.location.hostname === 'localhost'

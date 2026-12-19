@@ -107,7 +107,10 @@ describe('createBrowserAuth', () => {
         who: 'multi-collection webapp (post and like, read, create, delete)',
         config: {
           serviceDid: SPACE_AUTHORITY,
-          collections: ['zone.stratos.feed.post', 'app.bsky.feed.like'] as const,
+          collections: [
+            'zone.stratos.feed.post',
+            'app.bsky.feed.like',
+          ] as const,
           actions: ['read', 'create', 'delete'] as const,
         },
         scope: `${FEED_SPACE_SCOPE_HEAD}&collection=app.bsky.feed.like&action=read&action=create&action=delete`,
@@ -170,7 +173,9 @@ describe('createBrowserAuth', () => {
       }
 
       await expect(auth.hasScope(session, requestedSkey)).resolves.toBe(true)
-      await expect(auth.hasScope(session, FEED_SPACE_SCOPE_HEAD + '&action=read')).resolves.toBe(true)
+      await expect(
+        auth.hasScope(session, FEED_SPACE_SCOPE_HEAD + '&action=read'),
+      ).resolves.toBe(true)
     })
 
     it('rejects grants missing a requested collection or action', async () => {

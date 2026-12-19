@@ -3935,6 +3935,7 @@ async fn pds_custody_likes_and_unlikes_update_like_count_and_viewer_like_for_bot
     assert_eq!(scene.cycle(FAYE).await, VerifiedSyncOutcome::Promoted);
 
     let faye_after = serve_for(FAYE);
+    assert_eq!(faye_after.feed.len(), 2);
     for item in &faye_after.feed {
         assert_eq!(item.post.like_count, 0);
         assert_eq!(item.post.viewer.like, None);

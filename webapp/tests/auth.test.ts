@@ -132,19 +132,16 @@ describe('auth', () => {
   it('uses a canonical, encoded scope for a port-bearing service DID', async () => {
     vi.stubEnv('VITE_STRATOS_SERVICE_DID', 'did:web:motoko.test%3A3100')
     vi.resetModules()
-    const {
-      getSpaceWriteScopeStatus,
-      hasSpaceWriteScope,
-      SPACE_WRITE_SCOPE,
-    } = await import('../src/lib/auth')
+    const { getSpaceWriteScopeStatus, hasSpaceWriteScope, SPACE_WRITE_SCOPE } =
+      await import('../src/lib/auth')
     const getTokenInfo = vi.fn().mockResolvedValue({ scope: SPACE_WRITE_SCOPE })
 
     expect(SPACE_WRITE_SCOPE).toBe(
       'space:zone.stratos.space.feed?authority=did%3Aweb%3Amotoko.test%253A3100&collection=zone.stratos.feed.post&collection=app.bsky.feed.like&action=read&action=create&action=delete',
     )
-    await expect(
-      getSpaceWriteScopeStatus({ getTokenInfo }),
-    ).resolves.toBe('granted')
+    await expect(getSpaceWriteScopeStatus({ getTokenInfo })).resolves.toBe(
+      'granted',
+    )
     expect(getTokenInfo).toHaveBeenCalledWith(false)
     await expect(
       hasSpaceWriteScope({
@@ -159,7 +156,10 @@ describe('auth', () => {
     await expect(
       getSpaceWriteScopeStatus({
         getTokenInfo: vi.fn().mockResolvedValue({
-          scope: SPACE_WRITE_SCOPE.replace('&collection=app.bsky.feed.like', ''),
+          scope: SPACE_WRITE_SCOPE.replace(
+            '&collection=app.bsky.feed.like',
+            '',
+          ),
         }),
       }),
     ).resolves.toBe('missing')
