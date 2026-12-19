@@ -377,11 +377,20 @@ pub struct BlobPost {
     pub boundaries: Vec<String>,
 }
 
-/// What one viewer may see of the likes and reposts of one post.
+/// Controls whether feed pages include replies or only top-level posts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FeedFilter {
+    #[default]
+    PostsWithReplies,
+    PostsNoReplies,
+}
+
+/// What one viewer may see of the likes, reposts, and replies of one post.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct InteractionSummary {
     pub like_count: u32,
     pub repost_count: u32,
+    pub reply_count: u32,
     pub viewer_like: Option<String>,
     pub viewer_repost: Option<String>,
 }
@@ -405,6 +414,37 @@ fn feed_post_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FeedPost> {
         boundaries: serde_json::from_str(&row.get::<_, String>(7)?)
             .map_err(|_| rusqlite::Error::InvalidQuery)?,
     })
+}
+
+/// The reply reference of a post record. A record that names a reply is a
+/// reply even when its parent or root URI is unusable, so the top-level
+/// filter still omits it.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct ReplyReference {
+    pub is_reply: bool,
+    pub parent_uri: Option<String>,
+    pub root_uri: Option<String>,
+}
+
+impl ReplyReference {
+    pub(crate) fn from_record_json(record_json: &[u8]) -> Self {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(record_json) else {
+            return Self::default();
+        };
+        let Some(reply) = value.get("reply").filter(|reply| !reply.is_null()) else {
+            return Self::default();
+        };
+        let valid_uri = |key: &str| -> Option<String> {
+            let uri = reply.get(key)?.get("uri")?.as_str()?;
+            (uri.len() <= MAX_SUBJECT_URI_BYTES && crate::identifier::RecordUri::parse(uri).is_ok())
+                .then(|| uri.to_owned())
+        };
+        Self {
+            is_reply: true,
+            parent_uri: valid_uri("parent"),
+            root_uri: valid_uri("root"),
+        }
+    }
 }
 
 fn projection_bytes(post: &ProjectionPost) -> i64 {

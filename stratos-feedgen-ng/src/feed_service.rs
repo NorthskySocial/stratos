@@ -21,6 +21,7 @@ pub struct FeedQuery<'a> {
     pub feed_id: &'a str,
     pub cursor: Option<&'a str>,
     pub limit: u16,
+    pub filter: crate::store::FeedFilter,
     pub now: u64,
     pub as_of: &'a str,
     pub blob_base_url: &'a str,
@@ -53,6 +54,8 @@ pub struct PostView {
     pub like_count: u32,
     #[serde(rename = "repostCount")]
     pub repost_count: u32,
+    #[serde(rename = "replyCount")]
+    pub reply_count: u32,
     pub viewer: ViewerState,
 }
 
@@ -204,15 +207,18 @@ impl<'a> FeedService<'a> {
         let blob_urls = BlobUrlBuilder::new(query.blob_base_url)?;
         let Some((token, page)) = self
             .reader
-            .prepare(ReadRequest {
-                viewer: authorization.did,
-                boundary: &feed.boundary,
-                authority_expires_at: authorization.expires_at,
-                now: query.now,
-                cursor: cursor.as_ref(),
-                limit: query.limit,
-                as_of: query.as_of,
-            })
+            .prepare_filtered(
+                ReadRequest {
+                    viewer: authorization.did,
+                    boundary: &feed.boundary,
+                    authority_expires_at: authorization.expires_at,
+                    now: query.now,
+                    cursor: cursor.as_ref(),
+                    limit: query.limit,
+                    as_of: query.as_of,
+                },
+                query.filter,
+            )
             .map_err(FeedServiceError::Store)?
         else {
             return Err(FeedServiceError::FeedNotReady);
@@ -258,6 +264,7 @@ fn to_feed_view_post(
                 .collect(),
             like_count: summary.like_count,
             repost_count: summary.repost_count,
+            reply_count: summary.reply_count,
             viewer: ViewerState {
                 like: summary.viewer_like,
                 repost: summary.viewer_repost,
@@ -359,6 +366,7 @@ mod tests {
             feed_id,
             cursor,
             limit: 50,
+            filter: crate::store::FeedFilter::PostsWithReplies,
             now: NOW,
             as_of: AS_OF,
             blob_base_url: "https://feedgen.example.test/service/",
@@ -700,6 +708,7 @@ mod tests {
         let post = first_post(&page);
         assert_eq!(post.get("likeCount"), Some(&serde_json::json!(0)));
         assert_eq!(post.get("repostCount"), Some(&serde_json::json!(0)));
+        assert_eq!(post.get("replyCount"), Some(&serde_json::json!(0)));
         assert_eq!(post.get("viewer"), Some(&serde_json::json!({})));
     }
 
@@ -952,5 +961,111 @@ mod tests {
             liked_median.as_micros(),
             liked_worst.as_micros(),
         );
+    }
+
+    #[test]
+    fn serves_reply_count_and_filters_replies_when_requested() {
+        let lifecycle = serving_lifecycle(&[FAYE, JET]);
+        let reply_uri = "at://did:plc:jetblack/zone.stratos.feed.post/reply-one";
+        let cross_boundary_reply = "at://did:plc:faye/zone.stratos.feed.post/red-tail-reply";
+        publish_post(&lifecycle, 1);
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: JET.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: reply_uri.to_owned(),
+                    author_did: JET.to_owned(),
+                    cid: "bafyjetreply".to_owned(),
+                    sort_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                    indexed_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                    retained_at: LIVE_UNTIL.to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Carry that weight",
+                        "createdAt": "2026-09-21T02:00:00.000Z",
+                        "reply": {
+                            "parent": { "uri": SPIKE_POST, "cid": "bafyreia" },
+                            "root": { "uri": SPIKE_POST, "cid": "bafyreia" }
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: FAYE.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: cross_boundary_reply.to_owned(),
+                    author_did: FAYE.to_owned(),
+                    cid: "bafyfayereply".to_owned(),
+                    sort_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                    indexed_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                    retained_at: LIVE_UNTIL.to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Red tail only",
+                        "createdAt": "2026-09-21T02:01:00.000Z",
+                        "reply": {
+                            "parent": { "uri": SPIKE_POST, "cid": "bafyreia" },
+                            "root": { "uri": SPIKE_POST, "cid": "bafyreia" }
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["red-tail".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let (all, _) = serve_as(&lifecycle, FAYE);
+        assert_eq!(all["feed"].as_array().unwrap().len(), 2);
+        assert_eq!(all["feed"][0]["post"]["uri"], reply_uri);
+        assert_eq!(all["feed"][0]["post"]["replyCount"], 0);
+        assert_eq!(all["feed"][1]["post"]["uri"], SPIKE_POST);
+        assert_eq!(all["feed"][1]["post"]["replyCount"], 1);
+
+        let (top_only_bytes, top_count) = lifecycle
+            .serve_viewer_feed(
+                FAYE,
+                &registry(),
+                FeedQuery {
+                    filter: crate::store::FeedFilter::PostsNoReplies,
+                    ..query("bebop", None)
+                },
+            )
+            .unwrap();
+        assert_eq!(top_count, 1);
+        let top_only: serde_json::Value = serde_json::from_slice(&top_only_bytes).unwrap();
+        assert_eq!(top_only["feed"].as_array().unwrap().len(), 1);
+        assert_eq!(top_only["feed"][0]["post"]["uri"], SPIKE_POST);
+        assert_eq!(top_only["feed"][0]["post"]["replyCount"], 1);
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: JET.to_owned(),
+                sequence: 2,
+                upserts: Vec::new(),
+                deletes: vec![reply_uri.to_owned()],
+                updated_at: "2026-09-21T02:02:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        let (after_delete, _) = serve_as(&lifecycle, FAYE);
+        assert_eq!(after_delete["feed"].as_array().unwrap().len(), 1);
+        assert_eq!(after_delete["feed"][0]["post"]["replyCount"], 0);
     }
 }

@@ -1018,3 +1018,154 @@ async fn rejects_an_oversized_cursor_before_cursor_decoding() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response.headers()["cache-control"], "private, no-store");
 }
+
+#[tokio::test]
+async fn get_feed_includes_reply_count_and_respects_filter_parameter() {
+    let key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60;
+    let parent_uri = "at://did:plc:spike/zone.stratos.feed.post/swordfish";
+    let reply_uri = "at://did:plc:spike/zone.stratos.feed.post/reply-swordfish";
+    let parent_post = ProjectionPost {
+        uri: parent_uri.to_owned(),
+        author_did: "did:plc:spike".to_owned(),
+        cid: "bafyparent".to_owned(),
+        sort_at: "1998-04-03T00:00:01.000Z".to_owned(),
+        indexed_at: "1998-04-03T00:00:01.000Z".to_owned(),
+        retained_at: "2998-04-04T00:00:00.000Z".to_owned(),
+        record_json: br#"{"$type":"zone.stratos.feed.post","text":"Bang"}"#.to_vec(),
+        blob_refs_json: b"[]".to_vec(),
+        boundaries: vec!["bebop".to_owned()],
+    };
+    let reply_post = ProjectionPost {
+        uri: reply_uri.to_owned(),
+        author_did: "did:plc:spike".to_owned(),
+        cid: "bafyreply".to_owned(),
+        sort_at: "1998-04-03T00:00:02.000Z".to_owned(),
+        indexed_at: "1998-04-03T00:00:02.000Z".to_owned(),
+        retained_at: "2998-04-04T00:00:00.000Z".to_owned(),
+        record_json: serde_json::to_vec(&serde_json::json!({
+            "$type": "zone.stratos.feed.post",
+            "text": "See you space cowboy",
+            "reply": {
+                "parent": { "uri": parent_uri, "cid": "bafyparent" },
+                "root": { "uri": parent_uri, "cid": "bafyparent" }
+            }
+        }))
+        .unwrap(),
+        blob_refs_json: b"[]".to_vec(),
+        boundaries: vec!["bebop".to_owned()],
+    };
+
+    let app = authenticated_router_with_request_limit(
+        &key,
+        super::MAX_CONCURRENT_FEED_REQUESTS,
+        None,
+        None,
+        vec![parent_post, reply_post],
+    );
+
+    let default_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.getFeed?feed=bebop")
+                .header("authorization", format!("Bearer {}", jwt(&key, expires_at)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(default_response.status(), StatusCode::OK);
+    let default_body: serde_json::Value = serde_json::from_slice(
+        &default_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(default_body["feed"].as_array().unwrap().len(), 2);
+    assert_eq!(default_body["feed"][0]["post"]["uri"], reply_uri);
+    assert_eq!(default_body["feed"][0]["post"]["replyCount"], 0);
+    assert_eq!(default_body["feed"][1]["post"]["uri"], parent_uri);
+    assert_eq!(default_body["feed"][1]["post"]["replyCount"], 1);
+
+    let top_only_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.getFeed?feed=bebop&filter=posts_no_replies")
+                .header("authorization", format!("Bearer {}", jwt(&key, expires_at)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(top_only_response.status(), StatusCode::OK);
+    let top_only_body: serde_json::Value = serde_json::from_slice(
+        &top_only_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(top_only_body["feed"].as_array().unwrap().len(), 1);
+    assert_eq!(top_only_body["feed"][0]["post"]["uri"], parent_uri);
+    assert_eq!(top_only_body["feed"][0]["post"]["replyCount"], 1);
+
+    let explicit_with_replies = app
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.getFeed?feed=bebop&filter=posts_with_replies")
+                .header("authorization", format!("Bearer {}", jwt(&key, expires_at)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(explicit_with_replies.status(), StatusCode::OK);
+    let explicit_body: serde_json::Value = serde_json::from_slice(
+        &explicit_with_replies
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(explicit_body["feed"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn rejects_invalid_feed_filter_before_request_permits() {
+    let key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60;
+    let app = authenticated_router_with_request_limit(&key, 0, None, None, Vec::new());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/xrpc/zone.stratos.feedgen.getFeed?feed=bebop&filter=invalid")
+                .header("authorization", format!("Bearer {}", jwt(&key, expires_at)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["error"], "InvalidRequest");
+}

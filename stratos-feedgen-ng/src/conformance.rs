@@ -787,6 +787,7 @@ mod tests {
                     feed_id: "bebop",
                     cursor: None,
                     limit: 50,
+                    filter: crate::store::FeedFilter::PostsWithReplies,
                     now: 2,
                     as_of: "1998-04-02T00:00:00.000Z",
                     blob_base_url: "https://feedgen.example.test",

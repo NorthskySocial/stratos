@@ -1618,6 +1618,12 @@ export const stratosLexicons: LexiconDoc[] = [
           },
           "cursor": {
             "type": "string"
+          },
+          "filter": {
+            "type": "string",
+            "knownValues": ["posts_with_replies", "posts_no_replies"],
+            "default": "posts_with_replies",
+            "description": "Filter returned posts. posts_no_replies omits replies."
           }
         }
       },
@@ -1706,6 +1712,11 @@ export const stratosLexicons: LexiconDoc[] = [
           "type": "integer",
           "minimum": 0,
           "description": "Number of distinct actors who repost this post in the feed's boundary."
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of visible direct replies to this post in the feed's boundary."
         },
         "viewer": {
           "type": "ref",

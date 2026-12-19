@@ -1042,6 +1042,23 @@
       "evidence": "stratos-feedgen-ng/src/store/migrations.rs:358-384 migration 12; stratos-feedgen-ng/src/label_scope.rs:16-29 served_and_entitled and :53-58 requires_replay; stratos-feedgen-ng/src/store/labels.rs:134-153 restart_label_log, :169-300 apply_label_page, :412-425 finish_reinstatement and :427-474 align_label_scope; stratos-feedgen-ng/src/label_poller.rs:299-326 align_label_scope; the tests are stratos-feedgen-ng/src/store/migrations.rs:1703-1812, stratos-feedgen-ng/src/store/labels.rs:1485-1533 for the single replay after the upgrade and :1637-1700 for a replay that ends in the state of the first application, and stratos-feedgen-ng/src/label_poller.rs:3213-3374."
     },
     {
+      "id": "uri-feedgen-migration-v13-replies",
+      "promptSection": "base",
+      "surface": "Feedgen migration 13: reply_parent_uri and reply_root_uri columns, partial indexes, and backfill",
+      "ownership": "production-owned",
+      "paths": [
+        "stratos-feedgen-ng/src/store/migrations.rs",
+        "stratos-feedgen-ng/src/store.rs",
+        "stratos-feedgen-ng/src/store/actor.rs",
+        "stratos-feedgen-ng/src/store/space.rs",
+        "stratos-feedgen-ng/src/store/read.rs"
+      ],
+      "workstream": "canonical-uri",
+      "status": "done",
+      "decision": "Derived projection: adds reply_parent_uri and reply_root_uri to post with partial indexes post_reply_parent_idx and post_reply_root_idx, and backfills only canonical 4-slash at:// and 6-slash at:space/ URIs within 2,048 UTF-8 bytes; legacy at://authority/space/... strings and malformed values stay NULL. Reply counts and filtered feed queries join post_boundary on the feed's boundary and require retained_at > as_of, so cross-boundary or expired replies are never counted.",
+      "evidence": "stratos-feedgen-ng/src/store/migrations.rs:385-430 migration 13 and :1919-2040 upgrade test."
+    },
+    {
       "id": "uri-feed-pagination-cursors",
       "promptSection": "base",
       "surface": "Feed pagination cursor containing a post URI",
