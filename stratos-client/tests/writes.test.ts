@@ -147,6 +147,7 @@ const WRITE_CASES = [
         repo: MEMBER_DID,
         collection: POST_COLLECTION,
         rkey: '3kasumi',
+        validate: false,
         record: POST,
       },
     },
@@ -360,6 +361,55 @@ describe('boundary write helpers', () => {
     expect((captured[0].body as { boundary: string }).boundary).toBe(
       'no-slash-here',
     )
+    expect(
+      (captured[0].body as { validate?: boolean }).validate,
+    ).toBeUndefined()
+  })
+
+  it('defaults validate to false on pds createBoundaryRecord for likes of space posts and honors explicit validate', async () => {
+    reply = {
+      status: 200,
+      body: {
+        uri: `${SPACE_URI}/${MEMBER_DID}/app.bsky.feed.like/3kunit01`,
+        cid: 'c',
+      },
+    }
+    const likeRecord = {
+      $type: 'app.bsky.feed.like',
+      subject: {
+        uri: `${SPACE_URI}/did:plc:misato/${POST_COLLECTION}/3kcurry`,
+        cid: 'bafyreikaji',
+      },
+      createdAt: '1995-10-04T00:00:00.000Z',
+    }
+
+    await createBoundaryRecord(pdsClient(), {
+      boundary: BOUNDARY,
+      repo: MEMBER_DID,
+      collection: 'app.bsky.feed.like',
+      record: likeRecord,
+    })
+
+    await createBoundaryRecord(pdsClient(), {
+      boundary: BOUNDARY,
+      repo: MEMBER_DID,
+      collection: 'app.bsky.feed.like',
+      validate: true,
+      record: likeRecord,
+    })
+
+    await putBoundaryRecord(pdsClient(), {
+      boundary: BOUNDARY,
+      repo: MEMBER_DID,
+      collection: 'app.bsky.feed.like',
+      rkey: '3kunit01',
+      validate: true,
+      record: likeRecord,
+    })
+
+    expect(
+      captured.map((req) => (req.body as { validate?: boolean }).validate),
+    ).toEqual([false, true, true])
   })
 })
 

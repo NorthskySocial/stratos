@@ -13,8 +13,10 @@ export interface SpaceWriteScopeConfig {
   serviceDid?: string
   /** Space NSID to request access to. */
   space?: string
-  /** Record collection to request access to. */
+  /** Record collection to request access to. Ignored when `collections` is non-empty. */
   collection?: string
+  /** Record collections to request access to, in their required canonical order. */
+  collections?: readonly string[]
   /** Allowed space actions, in their required canonical order. */
   actions?: readonly string[]
 }
@@ -67,11 +69,14 @@ export interface BrowserAuth {
   signOut: () => Promise<void>
   /** Replace the callback invoked when the OAuth library deletes a session. */
   onSessionDeleted: (callback: () => void) => void
-  /** Check whether an OAuth token includes an exact requested scope. */
-  hasScope: (session: OAuthSession, scope: string) => Promise<boolean>
+  /** Check whether an OAuth token covers a requested scope (exact match, or semantic match for `space:` scopes). */
+  hasScope: (
+    session: Pick<OAuthSession, 'getTokenInfo'>,
+    scope: string,
+  ) => Promise<boolean>
   /** Distinguish a missing scope from an unavailable token-information lookup. */
   getScopeStatus: (
-    session: OAuthSession,
+    session: Pick<OAuthSession, 'getTokenInfo'>,
     scope: string,
   ) => Promise<BrowserAuthScopeStatus>
 }
@@ -81,12 +86,17 @@ export function buildSpaceWriteScope({
   serviceDid,
   space = 'zone.stratos.space.feed',
   collection = 'zone.stratos.feed.post',
+  collections,
   actions = ['read', 'create'],
 }: SpaceWriteScopeConfig = {}): string {
+  const resolvedCollections =
+    collections && collections.length > 0 ? collections : [collection]
   const parameters = new URLSearchParams({
     authority: serviceDid ?? '',
-    collection,
   })
+  for (const item of resolvedCollections) {
+    parameters.append('collection', item)
+  }
   for (const action of actions) {
     parameters.append('action', action)
   }
@@ -185,6 +195,98 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
+interface ParsedSpaceScope {
+  space: string
+  authority: string
+  skey: string | null
+  collections: Set<string>
+  actions: Set<string>
+}
+
+interface SpaceScopeParseState {
+  authority: string | null
+  skey: string | null
+  collections: Set<string>
+  actions: Set<string>
+}
+
+function applySpaceScopeParam(
+  state: SpaceScopeParseState,
+  key: string,
+  value: string,
+): boolean {
+  if (key === 'authority') {
+    if (state.authority !== null) return false
+    state.authority = value
+    return true
+  }
+  if (key === 'skey') {
+    if (state.skey !== null) return false
+    state.skey = value
+    return true
+  }
+  if (key === 'collection') {
+    state.collections.add(value)
+    return true
+  }
+  if (key === 'action') {
+    state.actions.add(value)
+    return true
+  }
+  return false
+}
+
+function parseSpaceScope(token: string): ParsedSpaceScope | null {
+  if (!token.startsWith('space:')) return null
+  const withoutPrefix = token.slice('space:'.length)
+  const queryStart = withoutPrefix.indexOf('?')
+  if (queryStart <= 0) return null
+  const space = withoutPrefix.slice(0, queryStart)
+  const parameters = new URLSearchParams(withoutPrefix.slice(queryStart + 1))
+
+  const state: SpaceScopeParseState = {
+    authority: null,
+    skey: null,
+    collections: new Set<string>(),
+    actions: new Set<string>(),
+  }
+
+  for (const [key, value] of parameters) {
+    if (value === '' || !applySpaceScopeParam(state, key, value)) return null
+  }
+
+  if (
+    state.authority === null ||
+    state.collections.size === 0 ||
+    state.actions.size === 0
+  ) {
+    return null
+  }
+  return {
+    space,
+    authority: state.authority,
+    skey: state.skey,
+    collections: state.collections,
+    actions: state.actions,
+  }
+}
+
+function spaceScopeCovers(
+  granted: ParsedSpaceScope,
+  requested: ParsedSpaceScope,
+): boolean {
+  if (granted.space !== requested.space) return false
+  if (granted.authority !== requested.authority) return false
+  if (granted.skey !== null && granted.skey !== requested.skey) return false
+  if (
+    !granted.collections.has('*') &&
+    ![...requested.collections].every((item) => granted.collections.has(item))
+  ) {
+    return false
+  }
+  return [...requested.actions].every((item) => granted.actions.has(item))
+}
+
 /**
  * Create isolated browser OAuth state for one application. The factory is
  * deliberately not a singleton: two apps can coexist in the same browser
@@ -220,11 +322,18 @@ export function createBrowserAuth(config: BrowserAuthConfig): BrowserAuth {
   }
 
   const hasScope = async (
-    session: OAuthSession,
+    session: Pick<OAuthSession, 'getTokenInfo'>,
     requestedScope: string,
   ): Promise<boolean> => {
     const tokenInfo = await session.getTokenInfo(false)
-    return tokenInfo.scope.split(' ').includes(requestedScope)
+    const grantedScopes = tokenInfo.scope.split(' ')
+    if (grantedScopes.includes(requestedScope)) return true
+    const requested = parseSpaceScope(requestedScope)
+    if (!requested) return false
+    return grantedScopes.some((token) => {
+      const granted = parseSpaceScope(token)
+      return granted !== null && spaceScopeCovers(granted, requested)
+    })
   }
 
   return {
@@ -263,7 +372,7 @@ export function createBrowserAuth(config: BrowserAuthConfig): BrowserAuth {
     },
     hasScope,
     async getScopeStatus(
-      session: OAuthSession,
+      session: Pick<OAuthSession, 'getTokenInfo'>,
       requestedScope: string,
     ): Promise<BrowserAuthScopeStatus> {
       try {

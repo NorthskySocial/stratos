@@ -230,17 +230,20 @@ The feed generator serves both custody classes in one feed. See
 A `pds`-custody write needs this scope on the user's OAuth session:
 
 ```text
-space:zone.stratos.space.feed?authority={serviceDid}&collection=zone.stratos.feed.post&action=read&action=create
+space:zone.stratos.space.feed?authority={serviceDid}&collection=zone.stratos.feed.post&collection=app.bsky.feed.like&action=read&action=create
 ```
 
-Add `action=delete` to let users delete their posts. Build the string with
+Add `action=delete` to let users delete their posts and likes. Build the string with
 `buildSpaceWriteScope` instead of typing it. The authority DID must be
 percent-encoded, and the helper does that.
 
-To like or repost, the scope also needs `collection=app.bsky.feed.like` and
-`collection=app.bsky.feed.repost`. A member who hosts their own repo cannot
-like or repost until the `zone.stratos.space.feed` declaration is published
-with those collections and the client's scope lists them.
+Likes in `pds` custody require `collection=app.bsky.feed.like` in the client's
+space scope and `app.bsky.feed.like` in the published `zone.stratos.space.feed`
+declaration (`stratos-client` defaults `validate: false` on `pds`
+`createRecord` and `putRecord` calls so `at:space/...` subjects are accepted).
+Reposts remain unsupported in the webapp and can be disabled across the
+service and feedgen via `STRATOS_DISABLED_COLLECTIONS` and
+`FEEDGEN_DISABLED_COLLECTIONS`.
 
 A PDS without spaces support ignores the scope. Check the granted scope before
 you offer a PDS-custody write.
@@ -250,13 +253,13 @@ you offer a PDS-custody write.
 The webapp does its OAuth and DPoP work through
 `@northskysocial/stratos-browser`. It wraps `@atproto/oauth-client-browser`.
 
-| Export                 | Purpose                                                                                                   |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `createBrowserAuth`    | Builds the OAuth client. Returns `init`, `signIn`, `signOut`, `getSession`, `hasScope`, `getScopeStatus`. |
-| `buildSpaceWriteScope` | Builds the space scope string. Default actions are `read` and `create`.                                   |
-| `createServiceFetch`   | Routes a session's DPoP fetch to another service. Retries once on a DPoP nonce challenge.                 |
-| `createServiceAgent`   | Returns an `@atproto/api` `Agent` on that fetch, with the Stratos lexicons registered.                    |
-| `configureAgent`       | Registers the Stratos lexicons on an existing `Agent`.                                                    |
+| Export                 | Purpose                                                                                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createBrowserAuth`    | Builds the OAuth client. Returns `init`, `signIn`, `signOut`, `getSession`, `hasScope`, `getScopeStatus`.                                                 |
+| `buildSpaceWriteScope` | Builds the space scope string. Default collection is `zone.stratos.feed.post` (pass `collections` for multiple); default actions are `read` and `create`. |
+| `createServiceFetch`   | Routes a session's DPoP fetch to another service. Retries once on a DPoP nonce challenge.                                                                 |
+| `createServiceAgent`   | Returns an `@atproto/api` `Agent` on that fetch, with the Stratos lexicons registered.                                                                    |
+| `configureAgent`       | Registers the Stratos lexicons on an existing `Agent`.                                                                                                    |
 
 This is the webapp's setup, reduced to its required fields:
 
@@ -270,6 +273,10 @@ import { buildStratosScopes } from '@northskysocial/stratos-client'
 
 const STRATOS_URL = 'https://stratos.example.com'
 const STRATOS_DID = 'did:web:stratos.example.com'
+const SPACE_COLLECTIONS = [
+  'zone.stratos.feed.post',
+  'app.bsky.feed.like',
+] as const
 const SPACE_ACTIONS = ['read', 'create', 'delete'] as const
 
 const isLoopback = () => window.location.hostname === 'localhost'
@@ -277,7 +284,11 @@ const isLoopback = () => window.location.hostname === 'localhost'
 const auth = createBrowserAuth({
   appName: 'My App',
   scopes: buildStratosScopes(),
-  spaceWriteScope: { serviceDid: STRATOS_DID, actions: SPACE_ACTIONS },
+  spaceWriteScope: {
+    serviceDid: STRATOS_DID,
+    collections: SPACE_COLLECTIONS,
+    actions: SPACE_ACTIONS,
+  },
   handleResolver: 'https://bsky.social',
   getBaseUrl: () => window.location.origin,
   isLoopback,
@@ -292,6 +303,7 @@ if (session) {
   // For PDS custody: confirm the space scope before a space write.
   const spaceScope = buildSpaceWriteScope({
     serviceDid: STRATOS_DID,
+    collections: SPACE_COLLECTIONS,
     actions: SPACE_ACTIONS,
   })
   const status = await auth.getScopeStatus(session, spaceScope)

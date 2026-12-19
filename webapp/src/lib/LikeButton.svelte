@@ -1,19 +1,22 @@
 <script lang="ts">
   import type {OAuthSession} from '@atproto/oauth-client-browser'
   import {
+    boundaryToSpaceUri,
     BoundaryWriteError,
     createBoundaryRecord,
     deleteBoundaryRecord,
+    parseRecordAddress,
     ScopeUpgradeRequiredError,
   } from '@northskysocial/stratos-client'
   import type {FeedPost} from './feed'
   import type {StratosEnrollment} from './stratos'
+  import {getSpaceWriteScopeStatus} from './auth'
   import {stratosWriteClient} from './boundary-writes'
   import {usePendingLikes} from './pending-likes'
 
   interface Props {
     post: FeedPost
-    session: Pick<OAuthSession, 'sub' | 'fetchHandler'>
+    session: Pick<OAuthSession, 'sub' | 'fetchHandler' | 'getTokenInfo'>
     enrollment: StratosEnrollment
     attestationVerified: boolean | null
     onrefresh?: () => Promise<void>
@@ -36,14 +39,9 @@
   let likeUri = $derived(showPending ? own?.likeUri : post.viewer?.like)
   let likeBoundary = $derived(showPending ? own?.likeBoundary : servedLikeBoundary())
   let likeCount = $derived(showPending && own ? own.likeCount : (post.likeCount ?? 0))
-  let pdsCustody = $derived(enrollment.custody === 'pds')
   let attestationMissing = $derived(attestationVerified !== true)
   let unavailableReason = $derived(
-    pdsCustody
-      ? 'Likes are not available for PDS-hosted private posts yet.'
-      : attestationMissing
-        ? 'Liking requires a valid enrollment attestation.'
-        : '',
+    attestationMissing ? 'Liking requires a valid enrollment attestation.' : '',
   )
 
   $effect(() => {
@@ -56,16 +54,55 @@
     return post.boundaries.length === 1 ? post.boundaries[0] : undefined
   }
 
+  const SCOPE_UNAVAILABLE_MESSAGE =
+    'Could not check private like permission. Try again.'
+
   function describeFailure(err: unknown): string {
     if (err instanceof ScopeUpgradeRequiredError) {
       return 'Sign out and authorize the app again to like posts.'
     }
+    if (err instanceof Error && err.message === SCOPE_UNAVAILABLE_MESSAGE) {
+      return SCOPE_UNAVAILABLE_MESSAGE
+    }
     return 'Could not like the post. Try again.'
   }
 
-  async function like() {
-    const boundary = post.boundaries[0]
-    if (!boundary) throw new Error('The post names no boundary')
+  const BOUNDARY_SPACE_TYPE = 'zone.stratos.space.feed'
+
+  function requirePdsSpace(boundary: string): string {
+    const space = boundaryToSpaceUri(boundary, BOUNDARY_SPACE_TYPE)
+    if (!space.ok) {
+      throw new Error(`Invalid boundary space: ${space.reason}`)
+    }
+    return space.value
+  }
+
+  async function ensurePdsWriteScope(): Promise<void> {
+    const scopeStatus = await getSpaceWriteScopeStatus(session)
+    if (scopeStatus === 'missing') {
+      throw new ScopeUpgradeRequiredError(403, 'Missing space write scope')
+    }
+    if (scopeStatus === 'unavailable') {
+      throw new Error(SCOPE_UNAVAILABLE_MESSAGE)
+    }
+  }
+
+  async function readPdsFailure(response: Response): Promise<BoundaryWriteError> {
+    let errorName = 'UnknownError'
+    let message = `Request failed with status ${response.status}`
+    try {
+      const body = (await response.json()) as {error?: unknown; message?: unknown}
+      if (typeof body.error === 'string') errorName = body.error
+      if (typeof body.message === 'string') message = body.message
+    } catch {
+      // Non-JSON responses keep the status-only message.
+    }
+    return errorName === 'ScopeUpgradeRequired'
+      ? new ScopeUpgradeRequiredError(response.status, message)
+      : new BoundaryWriteError(response.status, errorName, message)
+  }
+
+  async function likeOnStratos(boundary: string): Promise<string> {
     const created = await createBoundaryRecord(
       stratosWriteClient(session, enrollment),
       {
@@ -80,8 +117,46 @@
       },
     )
     if (!created.ok) throw new Error(created.reason)
+    return created.value.uri
+  }
+
+  async function likeOnPds(boundary: string): Promise<string> {
+    const space = requirePdsSpace(boundary)
+    await ensurePdsWriteScope()
+    const response = await session.fetchHandler('/xrpc/com.atproto.space.createRecord', {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({
+        space,
+        repo: session.sub,
+        collection: LIKE_COLLECTION,
+        validate: false,
+        record: {
+          $type: LIKE_COLLECTION,
+          subject: {uri: post.uri, cid: post.cid},
+          createdAt: new Date().toISOString(),
+        },
+      }),
+    })
+    if (!response.ok) {
+      throw await readPdsFailure(response)
+    }
+    const body = (await response.json()) as {uri?: unknown}
+    if (typeof body.uri !== 'string' || body.uri === '') {
+      throw new Error('PDS like response omitted the record URI.')
+    }
+    return body.uri
+  }
+
+  async function like() {
+    const boundary = post.boundaries[0]
+    if (!boundary) throw new Error('The post names no boundary')
+    const createdUri =
+      enrollment.custody === 'pds'
+        ? await likeOnPds(boundary)
+        : await likeOnStratos(boundary)
     pendingLikes.record(post.uri, {
-      likeUri: created.value.uri,
+      likeUri: createdUri,
       likeBoundary: boundary,
       likeCount: likeCount + 1,
     })
@@ -93,14 +168,59 @@
     await onrefresh?.()
   }
 
-  async function unlike(existingLikeUri: string, boundary: string | undefined) {
-    if (!boundary) throw new Error('The feed did not say which boundary holds the like')
-    const rkey = existingLikeUri.split('/').pop() ?? ''
+  async function unlikeOnStratos(boundary: string, existingLikeUri: string) {
+    const address = parseRecordAddress(existingLikeUri)
+    if (
+      !address.ok ||
+      address.value.kind !== 'custody' ||
+      address.value.author !== session.sub ||
+      address.value.collection !== LIKE_COLLECTION
+    ) {
+      throw new Error('The like URI is invalid.')
+    }
     const deleted = await deleteBoundaryRecord(
       stratosWriteClient(session, enrollment),
-      {boundary, repo: session.sub, collection: LIKE_COLLECTION, rkey},
+      {boundary, repo: session.sub, collection: LIKE_COLLECTION, rkey: address.value.rkey},
     )
     if (!deleted.ok) throw new Error(deleted.reason)
+  }
+
+  async function unlikeOnPds(boundary: string, existingLikeUri: string) {
+    const space = requirePdsSpace(boundary)
+    const address = parseRecordAddress(existingLikeUri)
+    if (
+      !address.ok ||
+      address.value.kind !== 'space' ||
+      address.value.author !== session.sub ||
+      address.value.collection !== LIKE_COLLECTION ||
+      `at:space/${address.value.authority}/${address.value.spaceType}/${address.value.skey}` !==
+        space
+    ) {
+      throw new Error('The like URI is invalid.')
+    }
+    await ensurePdsWriteScope()
+    const response = await session.fetchHandler('/xrpc/com.atproto.space.deleteRecord', {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({
+        space,
+        repo: session.sub,
+        collection: LIKE_COLLECTION,
+        rkey: address.value.rkey,
+      }),
+    })
+    if (!response.ok) {
+      throw await readPdsFailure(response)
+    }
+  }
+
+  async function unlike(existingLikeUri: string, boundary: string | undefined) {
+    if (!boundary) throw new Error('The feed did not say which boundary holds the like')
+    if (enrollment.custody === 'pds') {
+      await unlikeOnPds(boundary, existingLikeUri)
+    } else {
+      await unlikeOnStratos(boundary, existingLikeUri)
+    }
     pendingLikes.record(post.uri, {
       likeUri: undefined,
       likeBoundary: undefined,

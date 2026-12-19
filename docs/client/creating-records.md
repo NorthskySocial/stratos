@@ -466,9 +466,12 @@ The feed shows the result. Each post has `likeCount` and `repostCount`. Its
 `viewer` object has `like` and `repost`, the URIs of the viewer's own records.
 A key is absent when the viewer has no such record.
 
-A member who hosts their own repo (`pds` custody) cannot like or repost yet.
-The `zone.stratos.space.feed` declaration must be published with the like and
-repost collections, and the client's PDS space scope must list them. See
+A member who hosts their own repo (`pds` custody) can like posts when the
+published `zone.stratos.space.feed` declaration includes `app.bsky.feed.like`
+and the client's PDS space scope lists `collection=app.bsky.feed.like`
+(`createBoundaryRecord` and `putBoundaryRecord` default `validate: false` on
+`pds` targets so `at:space/...` subjects are not rejected by an upstream PDS's
+`at-uri` validator). Reposts remain unsupported in the webapp. See
 [Space scope](/client/custody#space-scope).
 
 ## Using an RPC client
