@@ -1138,7 +1138,7 @@ mod tests {
     }
 
     #[test]
-    fn serve_posts_handles_mixed_custody_order_boundary_filtering_and_readiness() {
+    fn serve_posts_filters_boundaries_takedowns_and_readiness() {
         let lifecycle = serving_lifecycle(&[FAYE, JET]);
         let feeds = FeedRegistry::new([
             FeedDescription {
@@ -1197,7 +1197,6 @@ mod tests {
                 interactions: InteractionChanges::default(),
             })
             .unwrap();
-        // Take down takedown_uri.
         lifecycle
             .apply_label_page(
                 &crate::moderation_label::LabelPage {
@@ -1217,10 +1216,6 @@ mod tests {
             .unwrap();
         lifecycle.mark_labels_current();
 
-        // Add a PDS-custody post via verified space promotion on boundary "did:web:stratos.example.test/bebop"?
-        // Note: feedgen feeds above use bare boundary "bebop", and SpaceUri requires authority/bebop.
-        // We also test space post in server/tests.rs & store/read.rs; here add two replies across visible boundaries
-        // to verify replyCount deduplicates and zero-like posts still report replyCount.
         lifecycle
             .apply_actor_page(ActorPage {
                 authority_did: AUTHORITY.to_owned(),
@@ -1251,7 +1246,6 @@ mod tests {
             })
             .unwrap();
 
-        // Give FAYE both "bebop" and "swordfish" (plus unserved "red-tail").
         lifecycle
             .apply_viewer_authorization(
                 AuthorityGrant {
@@ -1319,7 +1313,6 @@ mod tests {
         let empty_json: serde_json::Value = serde_json::from_slice(&empty_bytes).unwrap();
         assert_eq!(empty_json, serde_json::json!({ "posts": [] }));
 
-        // Unready feedgen returns FeedNotReady.
         lifecycle.mark_read_unavailable();
         assert!(matches!(
             lifecycle.serve_viewer_posts(
@@ -1332,5 +1325,201 @@ mod tests {
             ),
             Err(FeedServiceError::FeedNotReady)
         ));
+    }
+
+    #[test]
+    fn serve_posts_strips_unauthorized_served_boundaries_from_post_view() {
+        let lifecycle = serving_lifecycle(&[FAYE]);
+        let feeds = FeedRegistry::new([
+            FeedDescription {
+                id: "bebop".to_owned(),
+                boundary: "bebop".to_owned(),
+                display_name: None,
+                description: None,
+            },
+            FeedDescription {
+                id: "swordfish".to_owned(),
+                boundary: "swordfish".to_owned(),
+                display_name: None,
+                description: None,
+            },
+        ])
+        .unwrap();
+        let multi_uri = "at://did:plc:spike/zone.stratos.feed.post/multi-boundary";
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: multi_uri.to_owned(),
+                    boundaries: vec![
+                        "bebop".to_owned(),
+                        "swordfish".to_owned(),
+                        "red-tail".to_owned(),
+                    ],
+                    ..reader_post()
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:06:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle.mark_labels_current();
+
+        lifecycle
+            .apply_viewer_authorization(
+                AuthorityGrant {
+                    did: FAYE.to_owned(),
+                    boundaries: vec!["bebop".to_owned()],
+                    expires_at: NOW + 60,
+                },
+                NOW,
+            )
+            .unwrap();
+
+        let (bytes, count) = lifecycle
+            .serve_viewer_posts(
+                FAYE,
+                &feeds,
+                &[multi_uri.to_owned()],
+                NOW,
+                AS_OF,
+                "https://feedgen.example.test",
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            response["posts"][0]["boundaries"],
+            serde_json::json!(["bebop"])
+        );
+    }
+
+    #[test]
+    fn serve_posts_returns_interaction_counts_and_viewer_state_in_order() {
+        let lifecycle = serving_lifecycle(&[FAYE, JET]);
+        let feeds = FeedRegistry::new([FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: "bebop".to_owned(),
+            display_name: None,
+            description: None,
+        }])
+        .unwrap();
+        let first_uri = "at://did:plc:spike/zone.stratos.feed.post/first";
+        let second_uri = "at://did:plc:spike/zone.stratos.feed.post/second";
+        let like_uri = "at://did:plc:faye/app.bsky.feed.like/l1";
+        let repost_uri = "at://did:plc:faye/app.bsky.feed.repost/r1";
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: first_uri.to_owned(),
+                        cid: "bafyfirst".to_owned(),
+                        sort_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                    ProjectionPost {
+                        uri: second_uri.to_owned(),
+                        cid: "bafysecond".to_owned(),
+                        sort_at: "2026-09-21T01:05:00.000Z".to_owned(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:05:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: FAYE.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: "at://did:plc:faye/zone.stratos.feed.post/reply1".to_owned(),
+                    author_did: FAYE.to_owned(),
+                    cid: "bafyreply".to_owned(),
+                    sort_at: "2026-09-21T01:10:00.000Z".to_owned(),
+                    indexed_at: "2026-09-21T01:10:00.000Z".to_owned(),
+                    retained_at: LIVE_UNTIL.to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Reply",
+                        "reply": {
+                            "parent": { "uri": first_uri, "cid": "bafyfirst" },
+                            "root": { "uri": first_uri, "cid": "bafyfirst" }
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:10:00.000Z".to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![
+                        ProjectionInteraction {
+                            uri: like_uri.to_owned(),
+                            actor_did: FAYE.to_owned(),
+                            kind: InteractionKind::Like,
+                            subject_uri: first_uri.to_owned(),
+                            boundary: "bebop".to_owned(),
+                            indexed_at: "2026-09-21T01:10:00.000Z".to_owned(),
+                            retained_at: LIVE_UNTIL.to_owned(),
+                        },
+                        ProjectionInteraction {
+                            uri: repost_uri.to_owned(),
+                            actor_did: FAYE.to_owned(),
+                            kind: InteractionKind::Repost,
+                            subject_uri: second_uri.to_owned(),
+                            boundary: "bebop".to_owned(),
+                            indexed_at: "2026-09-21T01:10:00.000Z".to_owned(),
+                            retained_at: LIVE_UNTIL.to_owned(),
+                        },
+                    ],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+        lifecycle.mark_labels_current();
+        lifecycle
+            .apply_viewer_authorization(
+                AuthorityGrant {
+                    did: FAYE.to_owned(),
+                    boundaries: vec!["bebop".to_owned()],
+                    expires_at: NOW + 60,
+                },
+                NOW,
+            )
+            .unwrap();
+
+        let (bytes, count) = lifecycle
+            .serve_viewer_posts(
+                FAYE,
+                &feeds,
+                &[second_uri.to_owned(), first_uri.to_owned()],
+                NOW,
+                AS_OF,
+                "https://feedgen.example.test",
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+        let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let posts = response["posts"].as_array().unwrap();
+        assert_eq!(posts[0]["uri"], second_uri);
+        assert_eq!(posts[0]["repostCount"], 1);
+        assert_eq!(posts[0]["viewer"]["repost"], repost_uri);
+        assert_eq!(posts[1]["uri"], first_uri);
+        assert_eq!(posts[1]["likeCount"], 1);
+        assert_eq!(posts[1]["replyCount"], 1);
+        assert_eq!(posts[1]["viewer"]["like"], like_uri);
     }
 }

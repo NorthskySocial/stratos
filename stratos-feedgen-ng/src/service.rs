@@ -949,4 +949,27 @@ mod tests {
         assert!(outcome.is_err());
         assert!(reader.release(token, page, 2).is_some());
     }
+
+    #[test]
+    fn concurrent_boundary_revocation_rejects_prepared_posts_release() {
+        let (mut reader, _target) = reader_with_member();
+        reader.establish_session();
+        let boundaries = vec![CREW.to_owned(), "other".to_owned()];
+        let uris = vec![format!("at://{FAYE}/zone.stratos.feed.post/one")];
+        let (token, posts, _summaries) = reader
+            .prepare_posts(super::PostsReadRequest {
+                viewer: FAYE,
+                boundaries: &boundaries,
+                uris: &uris,
+                as_of: OBSERVED,
+                authority_expires_at: 10,
+                now: 1,
+            })
+            .unwrap()
+            .unwrap();
+
+        reader.revoke_boundary("other").unwrap();
+
+        assert!(reader.release(token, posts, 2).is_none());
+    }
 }

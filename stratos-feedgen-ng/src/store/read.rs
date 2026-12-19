@@ -1348,15 +1348,26 @@ mod tests {
                 deletes: Vec::new(),
                 updated_at: NEWEST.to_owned(),
                 interactions: InteractionChanges {
-                    upserts: vec![ProjectionInteraction {
-                        uri: "at://did:plc:fayevalentine/app.bsky.feed.like/one".to_owned(),
-                        actor_did: "did:plc:fayevalentine".to_owned(),
-                        kind: InteractionKind::Like,
-                        subject_uri: parent_uri.to_owned(),
-                        boundary: bebop.to_owned(),
-                        indexed_at: MIDDLE.to_owned(),
-                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
-                    }],
+                    upserts: vec![
+                        ProjectionInteraction {
+                            uri: "at://did:plc:fayevalentine/app.bsky.feed.like/one".to_owned(),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind: InteractionKind::Like,
+                            subject_uri: parent_uri.to_owned(),
+                            boundary: bebop.to_owned(),
+                            indexed_at: MIDDLE.to_owned(),
+                            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        },
+                        ProjectionInteraction {
+                            uri: "at://did:plc:fayevalentine/app.bsky.feed.repost/one".to_owned(),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind: InteractionKind::Repost,
+                            subject_uri: parent_uri.to_owned(),
+                            boundary: red_tail.to_owned(),
+                            indexed_at: MIDDLE.to_owned(),
+                            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        },
+                    ],
                     deletes: Vec::new(),
                 },
             })
@@ -1373,7 +1384,9 @@ mod tests {
             .interaction_summaries_for_boundaries(&boundaries, None, &uris, READ_AT)
             .unwrap();
         assert_eq!(anon_summaries[parent_uri].like_count, 1);
+        assert_eq!(anon_summaries[parent_uri].repost_count, 1);
         assert_eq!(anon_summaries[parent_uri].viewer_like, None);
+        assert_eq!(anon_summaries[parent_uri].viewer_repost, None);
 
         let faye_summaries = store
             .interaction_summaries_for_boundaries(
@@ -1386,6 +1399,10 @@ mod tests {
         assert_eq!(
             faye_summaries[parent_uri].viewer_like.as_deref(),
             Some("at://did:plc:fayevalentine/app.bsky.feed.like/one")
+        );
+        assert_eq!(
+            faye_summaries[parent_uri].viewer_repost.as_deref(),
+            Some("at://did:plc:fayevalentine/app.bsky.feed.repost/one")
         );
     }
 }

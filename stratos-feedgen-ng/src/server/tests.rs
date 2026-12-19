@@ -1349,10 +1349,15 @@ async fn get_posts_serves_mixed_custody_in_order_dedups_and_omits_blobs_on_space
     assert_eq!(posts.len(), 2);
     assert_eq!(posts[0]["uri"], space_uri);
     assert!(posts[0].get("blobs").is_none());
+    assert_eq!(posts[0]["likeCount"], 0);
+    assert_eq!(posts[0]["repostCount"], 0);
+    assert_eq!(posts[0]["replyCount"], 0);
     assert_eq!(posts[1]["uri"], stratos_uri);
     assert!(posts[1]["blobs"].as_array().is_some_and(|b| b.len() == 1));
+    assert_eq!(posts[1]["likeCount"], 0);
+    assert_eq!(posts[1]["repostCount"], 0);
+    assert_eq!(posts[1]["replyCount"], 0);
 
-    // When feedgen becomes unready, getPosts returns 503 FeedNotReady.
     lifecycle.mark_read_unavailable();
     let unready_response = app
         .oneshot(
