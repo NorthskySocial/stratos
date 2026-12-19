@@ -17,6 +17,8 @@ export interface StratosConfig {
   allowedDomains: string[]
   /** Days to retain stratos data after account deactivation */
   retentionDays: number
+  /** Permit Stratos posts to embed canonical public `at://` records (default false). */
+  allowPublicQuoteEmbeds?: boolean
 }
 
 /**

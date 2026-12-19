@@ -368,7 +368,8 @@ function assertReferenceUrisAreStrings(
       embed;
       embed = asObject(embed.media)
     ) {
-      uris.push(asObject(embed.record)?.uri)
+      const embeddedRecord = asObject(embed.record)
+      uris.push(embeddedRecord?.uri, asObject(embeddedRecord?.record)?.uri)
     }
   }
   if (uris.some((uri) => uri !== undefined && typeof uri !== 'string')) {

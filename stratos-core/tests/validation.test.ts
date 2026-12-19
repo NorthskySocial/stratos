@@ -9,7 +9,12 @@ import {
   StratosValidationError,
   StratosValidator,
 } from '../src/index.js'
-import { assertNoCrossNamespaceEmbed } from '../src/validation/post-rules.js'
+import {
+  assertNoCrossNamespaceEmbed,
+  assertStratosEmbedAllowed,
+  isCanonicalPublicBskyUri,
+  type StratosEmbedPolicy,
+} from '../src/validation/post-rules.js'
 
 describe('stratos-validation', () => {
   const validConfig: StratosConfig = {
@@ -277,6 +282,235 @@ describe('stratos-validation', () => {
       expect(() => {
         validator.assertValid(record, 'zone.stratos.feed.post')
       }).not.toThrow()
+    })
+
+    it('should reject app.bsky.embed.recordWithMedia referencing bsky post by default and when false', () => {
+      const record = {
+        text: 'test',
+        boundary: { values: [{ value: 'did:web:nerv.tokyo.jp/example-com' }] },
+        embed: {
+          $type: 'app.bsky.embed.recordWithMedia',
+          record: {
+            $type: 'app.bsky.embed.record',
+            record: {
+              uri: 'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub',
+              cid: 'bafyabc',
+            },
+          },
+          media: { $type: 'app.bsky.embed.images', images: [] },
+        },
+        createdAt: new Date().toISOString(),
+      }
+
+      expect(() => {
+        validator.assertValid(record, 'zone.stratos.feed.post')
+      }).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
+
+      const explicitFalse = new StratosValidator({
+        ...validConfig,
+        allowPublicQuoteEmbeds: false,
+      })
+      expect(() => {
+        explicitFalse.assertValid(record, 'zone.stratos.feed.post')
+      }).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
+    })
+  })
+
+  describe('allowPublicQuoteEmbeds', () => {
+    const publicAllowedValidator = new StratosValidator({
+      ...validConfig,
+      allowPublicQuoteEmbeds: true,
+    })
+    const boundary = {
+      values: [{ value: 'did:web:nerv.tokyo.jp/example-com' }],
+    }
+    const canonicalBskyUri =
+      'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub'
+
+    it('accepts app.bsky.embed.record and recordWithMedia pointing at canonical public at:// records', () => {
+      expect(() =>
+        publicAllowedValidator.assertValid(
+          {
+            text: 'Quote',
+            boundary,
+            embed: {
+              $type: 'app.bsky.embed.record',
+              record: { uri: canonicalBskyUri, cid: 'bafyabc' },
+            },
+          },
+          'zone.stratos.feed.post',
+        ),
+      ).not.toThrow()
+
+      expect(() =>
+        publicAllowedValidator.assertValid(
+          {
+            text: 'Quote with media',
+            boundary,
+            embed: {
+              $type: 'app.bsky.embed.recordWithMedia',
+              record: {
+                $type: 'app.bsky.embed.record',
+                record: { uri: canonicalBskyUri, cid: 'bafyabc' },
+              },
+              media: { $type: 'app.bsky.embed.images', images: [] },
+            },
+          },
+          'zone.stratos.feed.post',
+        ),
+      ).not.toThrow()
+    })
+
+    it('still permits stratos embeds and non-bsky embeds when enabled', () => {
+      expect(() =>
+        publicAllowedValidator.assertValid(
+          {
+            text: 'Internal quote',
+            boundary,
+            embed: {
+              $type: 'app.bsky.embed.record',
+              record: {
+                uri: 'at://did:plc:fayevalentine/zone.stratos.feed.post/3kstratos',
+                cid: 'bafyabc',
+              },
+            },
+          },
+          'zone.stratos.feed.post',
+        ),
+      ).not.toThrow()
+    })
+
+    it('still rejects replies to public app.bsky posts when enabled', () => {
+      expect(() =>
+        publicAllowedValidator.assertValid(
+          {
+            text: 'Reply',
+            boundary,
+            reply: {
+              parent: { uri: canonicalBskyUri, cid: 'bafyabc' },
+              root: { uri: canonicalBskyUri, cid: 'bafyabc' },
+            },
+          },
+          'zone.stratos.feed.post',
+        ),
+      ).toThrow(expect.objectContaining({ code: 'CrossNamespaceReply' }))
+    })
+
+    it.each([
+      [
+        'space-form bsky URI',
+        'at:space/did:web:bebop.example/zone.stratos.space.feed/crew/did:plc:spikespiegel/app.bsky.feed.post/3kpub',
+      ],
+      [
+        'upper-case scheme',
+        'AT://did:plc:spikespiegel/app.bsky.feed.post/3kpub',
+      ],
+      ['no scheme', 'did:plc:spikespiegel/app.bsky.feed.post/3kpub'],
+      ['missing rkey', 'at://did:plc:spikespiegel/app.bsky.feed.post'],
+      [
+        'extra path segment',
+        'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub/extra',
+      ],
+      ['handle authority', 'at://spike.bebop.example/app.bsky.feed.post/3kpub'],
+      [
+        'query string',
+        'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub?x=1',
+      ],
+    ])(
+      'still rejects %s in direct, recordWithMedia, and nested media embeds',
+      (_label, uri) => {
+        for (const embed of [
+          { $type: 'app.bsky.embed.record', record: { uri, cid: 'bafyabc' } },
+          {
+            $type: 'app.bsky.embed.recordWithMedia',
+            record: {
+              $type: 'app.bsky.embed.record',
+              record: { uri, cid: 'bafyabc' },
+            },
+            media: { $type: 'app.bsky.embed.images', images: [] },
+          },
+          { media: { record: { uri, cid: 'bafyabc' } } },
+        ]) {
+          expect(() =>
+            publicAllowedValidator.assertValid(
+              { text: 'Bad quote', boundary, embed },
+              'zone.stratos.feed.post',
+            ),
+          ).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
+        }
+      },
+    )
+
+    it('still blocks public posts from embedding stratos records', () => {
+      expect(() =>
+        StratosValidator.assertBskyNoCrossNamespaceEmbed(
+          {
+            embed: {
+              record: {
+                uri: 'at://did:plc:spikespiegel/zone.stratos.feed.post/3kpriv',
+              },
+            },
+          },
+          'app.bsky.feed.post',
+        ),
+      ).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
+    })
+
+    it('still blocks public posts from embedding stratos records via recordWithMedia', () => {
+      expect(() =>
+        StratosValidator.assertBskyNoCrossNamespaceEmbed(
+          {
+            embed: {
+              $type: 'app.bsky.embed.recordWithMedia',
+              record: {
+                $type: 'app.bsky.embed.record',
+                record: {
+                  uri: 'at://did:plc:spikespiegel/zone.stratos.feed.post/3kpriv',
+                  cid: 'bafyabc',
+                },
+              },
+              media: { $type: 'app.bsky.embed.images', images: [] },
+            },
+          },
+          'app.bsky.feed.post',
+        ),
+      ).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
+    })
+
+    it('handles null, primitive, non-string embed fields, and invalid policies cleanly', () => {
+      expect(() =>
+        assertStratosEmbedAllowed(null, 'stratos-only'),
+      ).not.toThrow()
+      expect(() =>
+        assertStratosEmbedAllowed('not-an-object', 'stratos-only'),
+      ).not.toThrow()
+      expect(() =>
+        assertStratosEmbedAllowed(
+          { record: { uri: 123 } },
+          'allow-public-records',
+        ),
+      ).not.toThrow()
+      expect(() =>
+        assertStratosEmbedAllowed(
+          { record: { record: { uri: canonicalBskyUri } } },
+          'stratos-only',
+        ),
+      ).toThrow(expect.objectContaining({ code: 'CrossNamespaceEmbed' }))
+      expect(() =>
+        assertStratosEmbedAllowed(
+          { record: { record: { uri: canonicalBskyUri } } },
+          'allow-public-records',
+        ),
+      ).not.toThrow()
+      expect(() =>
+        assertStratosEmbedAllowed({}, 'invalid' as StratosEmbedPolicy),
+      ).toThrow(new RangeError('Unsupported embed policy: invalid'))
+      expect(isCanonicalPublicBskyUri(canonicalBskyUri)).toBe(true)
+      expect(
+        isCanonicalPublicBskyUri(
+          'at://did:plc:spikespiegel/zone.stratos.feed.post/3kstratos',
+        ),
+      ).toBe(false)
     })
   })
 

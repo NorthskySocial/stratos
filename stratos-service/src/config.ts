@@ -239,6 +239,9 @@ const envSchema = z
     // Dev mode (allows Bearer DID auth without DPoP for test scripts)
     STRATOS_DEV_MODE: booleanEnv(false),
 
+    // Permit zone.stratos.feed.post records to embed canonical public at:// app.bsky.* records
+    STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS: booleanEnv(false),
+
     // DPoP configuration
     STRATOS_DPOP_REQUIRE_NONCE: booleanEnv(true),
 
@@ -351,6 +354,7 @@ export interface StratosServiceConfig {
     /** External-client JWKS cache TTL (ms) for client-attestation resolution. */
     clientJwksCacheTtlMs: number
     disabledCollections?: readonly string[]
+    allowPublicQuoteEmbeds?: boolean
   }
   enrollment: {
     mode: ENROLLMENT_MODE
@@ -765,6 +769,7 @@ export function envToConfig(env: Env): StratosServiceConfig {
       disabledCollections: parseDisabledCollections(
         env.STRATOS_DISABLED_COLLECTIONS,
       ),
+      allowPublicQuoteEmbeds: env.STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS,
     },
     enrollment: {
       mode: env.STRATOS_ENROLLMENT_MODE,

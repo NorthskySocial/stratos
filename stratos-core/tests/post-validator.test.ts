@@ -142,6 +142,128 @@ describe('PostValidator', () => {
     )
   })
 
+  it('should reject app.bsky.embed.recordWithMedia referencing bsky post by default', () => {
+    const record = {
+      text: 'Embed with media!',
+      boundary: {
+        values: [{ value: 'engineering' }],
+      },
+      embed: {
+        $type: 'app.bsky.embed.recordWithMedia',
+        record: {
+          $type: 'app.bsky.embed.record',
+          record: {
+            uri: 'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub',
+            cid: 'cid1',
+          },
+        },
+        media: { $type: 'app.bsky.embed.images', images: [] },
+      },
+    }
+    expect(() => validator.validate(record)).toThrow(
+      expect.objectContaining({
+        code: 'CrossNamespaceEmbed',
+        message: 'Stratos records cannot embed non-Stratos content',
+      }),
+    )
+  })
+
+  it('should reject app.bsky.embed.record and recordWithMedia when allowPublicQuoteEmbeds is explicitly false', () => {
+    const strictValidator = new PostValidator({
+      ...config,
+      allowPublicQuoteEmbeds: false,
+    })
+    const boundary = { values: [{ value: 'engineering' }] }
+    const uri = 'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub'
+
+    for (const embed of [
+      { $type: 'app.bsky.embed.record', record: { uri, cid: 'cid1' } },
+      {
+        $type: 'app.bsky.embed.recordWithMedia',
+        record: {
+          $type: 'app.bsky.embed.record',
+          record: { uri, cid: 'cid1' },
+        },
+        media: { $type: 'app.bsky.embed.images', images: [] },
+      },
+    ]) {
+      expect(() => strictValidator.validate({ boundary, embed })).toThrow(
+        expect.objectContaining({
+          code: 'CrossNamespaceEmbed',
+          message: 'Stratos records cannot embed non-Stratos content',
+        }),
+      )
+    }
+  })
+
+  describe('with allowPublicQuoteEmbeds enabled', () => {
+    const publicValidator = new PostValidator({
+      ...config,
+      allowPublicQuoteEmbeds: true,
+    })
+    const boundary = { values: [{ value: 'engineering' }] }
+    const canonicalBskyUri =
+      'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub'
+
+    it('accepts app.bsky.embed.record and recordWithMedia referencing canonical public posts', () => {
+      expect(() =>
+        publicValidator.validate({
+          boundary,
+          embed: {
+            $type: 'app.bsky.embed.record',
+            record: { uri: canonicalBskyUri, cid: 'cid1' },
+          },
+        }),
+      ).not.toThrow()
+
+      expect(() =>
+        publicValidator.validate({
+          boundary,
+          embed: {
+            $type: 'app.bsky.embed.recordWithMedia',
+            record: {
+              $type: 'app.bsky.embed.record',
+              record: { uri: canonicalBskyUri, cid: 'cid1' },
+            },
+            media: { $type: 'app.bsky.embed.images', images: [] },
+          },
+        }),
+      ).not.toThrow()
+    })
+
+    it('still rejects replies to public posts and non-canonical or space-form bsky embeds', () => {
+      expect(() =>
+        publicValidator.validate({
+          boundary,
+          reply: {
+            root: { uri: canonicalBskyUri, cid: 'cid1' },
+            parent: { uri: canonicalBskyUri, cid: 'cid1' },
+          },
+        }),
+      ).toThrow(expect.objectContaining({ code: 'CrossNamespaceReply' }))
+
+      for (const badUri of [
+        'at:space/did:web:bebop.example/zone.stratos.space.feed/crew/did:plc:spikespiegel/app.bsky.feed.post/3kpub',
+        'AT://did:plc:spikespiegel/app.bsky.feed.post/3kpub',
+        'did:plc:spikespiegel/app.bsky.feed.post/3kpub',
+        'at://did:plc:spikespiegel/app.bsky.feed.post',
+        'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub/extra',
+      ]) {
+        expect(() =>
+          publicValidator.validate({
+            boundary,
+            embed: { media: { record: { uri: badUri, cid: 'cid1' } } },
+          }),
+        ).toThrow(
+          expect.objectContaining({
+            code: 'CrossNamespaceEmbed',
+            message: 'Stratos records cannot embed non-Stratos content',
+          }),
+        )
+      }
+    })
+  })
+
   describe('record URIs of both custodies', () => {
     const corpus = JSON.parse(
       readFileSync(
