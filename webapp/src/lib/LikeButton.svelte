@@ -32,8 +32,10 @@
   let error = $state('')
 
   let feedAgrees = $derived(own === null || Boolean(post.viewer?.like) === Boolean(own.likeUri))
-  let likeUri = $derived(own && !feedAgrees ? own.likeUri : post.viewer?.like)
-  let likeCount = $derived(own && !feedAgrees ? own.likeCount : (post.likeCount ?? 0))
+  let showPending = $derived(own !== null && !feedAgrees)
+  let likeUri = $derived(showPending ? own?.likeUri : post.viewer?.like)
+  let likeBoundary = $derived(showPending ? own?.likeBoundary : servedLikeBoundary())
+  let likeCount = $derived(showPending && own ? own.likeCount : (post.likeCount ?? 0))
   let pdsCustody = $derived(enrollment.custody === 'pds')
   let attestationMissing = $derived(attestationVerified !== true)
   let unavailableReason = $derived(
@@ -47,6 +49,12 @@
   $effect(() => {
     if (own && feedAgrees) pendingLikes.clear(post.uri)
   })
+
+  // A feed generator older than likeBoundary omits it. The post's boundary is then the only safe guess, and only when it has one.
+  function servedLikeBoundary(): string | undefined {
+    if (post.viewer?.likeBoundary) return post.viewer.likeBoundary
+    return post.boundaries.length === 1 ? post.boundaries[0] : undefined
+  }
 
   function describeFailure(err: unknown): string {
     if (err instanceof ScopeUpgradeRequiredError) {
@@ -72,7 +80,11 @@
       },
     )
     if (!created.ok) throw new Error(created.reason)
-    pendingLikes.record(post.uri, {likeUri: created.value.uri, likeCount: likeCount + 1})
+    pendingLikes.record(post.uri, {
+      likeUri: created.value.uri,
+      likeBoundary: boundary,
+      likeCount: likeCount + 1,
+    })
   }
 
   // The service holds a like the feed has not shown, as after an unlike here and a like elsewhere: the served post is the truth.
@@ -81,16 +93,19 @@
     await onrefresh?.()
   }
 
-  async function unlike(existingLikeUri: string) {
-    const boundary = post.boundaries[0]
-    if (!boundary) throw new Error('The post names no boundary')
+  async function unlike(existingLikeUri: string, boundary: string | undefined) {
+    if (!boundary) throw new Error('The feed did not say which boundary holds the like')
     const rkey = existingLikeUri.split('/').pop() ?? ''
     const deleted = await deleteBoundaryRecord(
       stratosWriteClient(session, enrollment),
       {boundary, repo: session.sub, collection: LIKE_COLLECTION, rkey},
     )
     if (!deleted.ok) throw new Error(deleted.reason)
-    pendingLikes.record(post.uri, {likeUri: undefined, likeCount: Math.max(0, likeCount - 1)})
+    pendingLikes.record(post.uri, {
+      likeUri: undefined,
+      likeBoundary: undefined,
+      likeCount: Math.max(0, likeCount - 1),
+    })
   }
 
   async function toggle() {
@@ -99,7 +114,7 @@
     error = ''
     try {
       if (likeUri) {
-        await unlike(likeUri)
+        await unlike(likeUri, likeBoundary)
       } else {
         await like()
       }

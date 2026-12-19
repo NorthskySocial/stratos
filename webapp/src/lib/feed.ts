@@ -83,8 +83,13 @@ export interface FeedPost {
   feedgenBlobs?: { cid: string; url: string; mimeType?: string }[]
   loadFeedgenBlob?: (cid: string) => Promise<Blob | undefined>
   likeCount?: number
-  /** URIs of the viewer's own like and repost of this post. */
-  viewer?: { like?: string; repost?: string }
+  /** URIs of the viewer's own like and repost of this post, with the boundaries that hold them. */
+  viewer?: {
+    like?: string
+    likeBoundary?: string
+    repost?: string
+    repostBoundary?: string
+  }
   reply: ReplyRef | null
   /**
    * The record exactly as the feed answer carried it. Absent for entries from a
@@ -264,13 +269,22 @@ function boundariesFromRecord(record: Record<string, unknown>): string[] {
     .filter((v): v is string => typeof v === 'string')
 }
 
-/** The viewer's like and repost URIs, or undefined when the post carries neither. */
+/** The viewer's like and repost records, or undefined when the post carries neither. */
 function viewerState(viewer: unknown): FeedPost['viewer'] | undefined {
   if (!viewer || typeof viewer !== 'object') return undefined
-  const { like, repost } = viewer as Record<string, unknown>
+  const { like, likeBoundary, repost, repostBoundary } = viewer as Record<
+    string,
+    unknown
+  >
   const state = {
     ...(typeof like === 'string' ? { like } : {}),
+    ...(typeof like === 'string' && typeof likeBoundary === 'string'
+      ? { likeBoundary }
+      : {}),
     ...(typeof repost === 'string' ? { repost } : {}),
+    ...(typeof repost === 'string' && typeof repostBoundary === 'string'
+      ? { repostBoundary }
+      : {}),
   }
   return Object.keys(state).length > 0 ? state : undefined
 }
