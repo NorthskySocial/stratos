@@ -215,6 +215,18 @@ impl ControlLifecycle {
         })
     }
 
+    pub fn serve_viewer_notifications(
+        &self,
+        did: &str,
+        feeds: &FeedRegistry,
+        query: crate::feed_service::NotificationsQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        self.with_viewer_projection(did, query.now, |authorization, projection| {
+            FeedService::with_policy(feeds, projection, &self.interaction_policy)
+                .serve_notifications_serialized(authorization, query)
+        })
+    }
+
     pub fn serve_moderation_thread(
         &self,
         feeds: &FeedRegistry,

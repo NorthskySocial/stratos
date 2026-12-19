@@ -1247,7 +1247,8 @@
         "stratos-feedgen-ng/src/store/read.rs",
         "stratos-feedgen-ng/src/server/moderation.rs",
         "stratos-feedgen-ng/src/server/posts.rs",
-        "stratos-feedgen-ng/src/server/thread.rs"
+        "stratos-feedgen-ng/src/server/thread.rs",
+        "stratos-feedgen-ng/src/server/notifications.rs"
       ],
       "workstream": "canonical-uri",
       "status": "done",
@@ -1284,6 +1285,7 @@
         "lexicons/zone/stratos/feedgen/getPosts.json",
         "lexicons/zone/stratos/feedgen/getPostThread.json",
         "lexicons/zone/stratos/feedgen/getModerationPostThread.json",
+        "lexicons/zone/stratos/feedgen/listNotifications.json",
         "lexicons/zone/stratos/moderation/getRecord.json",
         "stratos-core/src/lexicons/vendored/com/atproto/repo/strongRef.json",
         "stratos-core/src/lexicons/vendored/app/bsky/embed/record.json",

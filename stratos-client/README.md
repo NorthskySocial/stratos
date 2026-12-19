@@ -798,14 +798,15 @@ OAuth metadata and scope selector UI.
 
 ### Required scopes
 
-| Scope                                          | Description                               | Dependency                                    |
-| ---------------------------------------------- | ----------------------------------------- | --------------------------------------------- |
-| `repo:zone.stratos.actor.enrollment`           | Read/write enrollment records             | None                                          |
-| `repo:zone.stratos.feed.post`                  | Read/write Stratos posts                  | Requires `repo:zone.stratos.actor.enrollment` |
-| `rpc:zone.stratos.feedgen.getFeed?aud=*`       | Call any feed generator's `getFeed`       | None                                          |
-| `rpc:zone.stratos.feedgen.getBlob?aud=*`       | Read authorized feed attachments          | None                                          |
-| `rpc:zone.stratos.feedgen.getPosts?aud=*`      | Call any feed generator's `getPosts`      | None                                          |
-| `rpc:zone.stratos.feedgen.getPostThread?aud=*` | Call any feed generator's `getPostThread` | None                                          |
+| Scope                                              | Description                                   | Dependency                                    |
+| -------------------------------------------------- | --------------------------------------------- | --------------------------------------------- |
+| `repo:zone.stratos.actor.enrollment`               | Read/write enrollment records                 | None                                          |
+| `repo:zone.stratos.feed.post`                      | Read/write Stratos posts                      | Requires `repo:zone.stratos.actor.enrollment` |
+| `rpc:zone.stratos.feedgen.getFeed?aud=*`           | Call any feed generator's `getFeed`           | None                                          |
+| `rpc:zone.stratos.feedgen.getBlob?aud=*`           | Read authorized feed attachments              | None                                          |
+| `rpc:zone.stratos.feedgen.getPosts?aud=*`          | Call any feed generator's `getPosts`          | None                                          |
+| `rpc:zone.stratos.feedgen.getPostThread?aud=*`     | Call any feed generator's `getPostThread`     | None                                          |
+| `rpc:zone.stratos.feedgen.listNotifications?aud=*` | Call any feed generator's `listNotifications` | None                                          |
 
 ### Feed response records
 
@@ -851,6 +852,9 @@ count. A member who likes the post in two boundaries counts once.
 boundary-scoped `threadViewPost` tree across both custody classes. Missing or unauthorized parents
 appear as `#notFoundPost`; unauthorized or taken-down replies are omitted.
 
+`zone.stratos.feedgen.listNotifications` lists boundary-scoped `reply` and `like` notifications
+on the viewer's own posts across both custody classes, ordered by `indexedAt` descending.
+
 ### Scope utilities
 
 ```typescript
@@ -877,7 +881,8 @@ const scopes = buildStratosScopes()
 //     'rpc:zone.stratos.feedgen.getFeed?aud=*',
 //     'rpc:zone.stratos.feedgen.getBlob?aud=*',
 //     'rpc:zone.stratos.feedgen.getPosts?aud=*',
-//     'rpc:zone.stratos.feedgen.getPostThread?aud=*']
+//     'rpc:zone.stratos.feedgen.getPostThread?aud=*',
+//     'rpc:zone.stratos.feedgen.listNotifications?aud=*']
 ```
 
 ### OAuth client metadata
@@ -886,7 +891,7 @@ Add scopes to your `oauth-client-metadata.json`:
 
 ```json
 {
-  "scope": "atproto repo:zone.stratos.actor.enrollment repo:zone.stratos.feed.post rpc:zone.stratos.feedgen.getFeed?aud=* rpc:zone.stratos.feedgen.getBlob?aud=* rpc:zone.stratos.feedgen.getPosts?aud=* rpc:zone.stratos.feedgen.getPostThread?aud=*"
+  "scope": "atproto repo:zone.stratos.actor.enrollment repo:zone.stratos.feed.post rpc:zone.stratos.feedgen.getFeed?aud=* rpc:zone.stratos.feedgen.getBlob?aud=* rpc:zone.stratos.feedgen.getPosts?aud=* rpc:zone.stratos.feedgen.getPostThread?aud=* rpc:zone.stratos.feedgen.listNotifications?aud=*"
 }
 ```
 
