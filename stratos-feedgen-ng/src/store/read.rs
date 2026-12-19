@@ -2289,11 +2289,17 @@ mod tests {
         assert_eq!(thread.summaries[focal].like_count, 1);
         assert_eq!(thread.summaries[focal].repost_count, 1);
         assert_eq!(
-            thread.summaries[focal].viewer_like.as_deref(),
+            thread.summaries[focal]
+                .viewer_like
+                .as_ref()
+                .map(|record| record.uri.as_str()),
             Some(like_uri)
         );
         assert_eq!(
-            thread.summaries[focal].viewer_repost.as_deref(),
+            thread.summaries[focal]
+                .viewer_repost
+                .as_ref()
+                .map(|record| record.uri.as_str()),
             Some(repost_uri)
         );
     }
