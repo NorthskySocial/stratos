@@ -1739,6 +1739,9 @@ async fn get_post_thread_serves_mixed_custody_tree_with_single_type_keys() {
         .await
         .unwrap();
     assert_eq!(unready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let unready_body: serde_json::Value =
+        serde_json::from_slice(&unready.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(unready_body["error"], "FeedNotReady");
 }
 
 #[tokio::test]
@@ -1818,4 +1821,126 @@ async fn get_post_thread_validates_params_hides_missing_posts_and_checks_lxm() {
     let wrong_body: serde_json::Value =
         serde_json::from_slice(&wrong_lxm.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(wrong_body["error"], "BadJwtLexiconMethod");
+}
+
+#[tokio::test]
+async fn get_post_thread_returns_uniform_not_found_for_unauthorized_focal_post() {
+    use crate::readiness::ReconciliationOutcome;
+    let key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60;
+    let authority = "did:web:stratos.example.test";
+    let secret_boundary = format!("{authority}/red-tail");
+    let secret_uri = "at://did:plc:spike/zone.stratos.feed.post/secret";
+
+    let readiness = Arc::new(Mutex::new(FeedReadinessGate::default()));
+    let mut store = EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap();
+    store
+        .apply_actor_page(ActorPage {
+            authority_did: authority.to_owned(),
+            actor_did: "did:plc:spike".to_owned(),
+            sequence: 1,
+            upserts: vec![ProjectionPost {
+                uri: secret_uri.to_owned(),
+                author_did: "did:plc:spike".to_owned(),
+                cid: "bafysecret".to_owned(),
+                sort_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                indexed_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                retained_at: "2098-09-21T01:00:00.000Z".to_owned(),
+                record_json: br#"{"text":"Secret"}"#.to_vec(),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec![secret_boundary.clone()],
+            }],
+            deletes: Vec::new(),
+            updated_at: "2026-09-21T01:00:00.000Z".to_owned(),
+            interactions: crate::store::InteractionChanges::default(),
+        })
+        .unwrap();
+
+    let lifecycle = Arc::new(ControlLifecycle::new(
+        ProjectionReader::new(store),
+        Arc::clone(&readiness),
+    ));
+    lifecycle
+        .apply_viewer_authorization(
+            crate::authorization::ViewerAuthorization {
+                did: "did:plc:faye".to_owned(),
+                boundaries: vec![format!("{authority}/bebop")],
+                expires_at: u64::MAX,
+            },
+            1,
+        )
+        .unwrap();
+    lifecycle.session_established();
+    lifecycle.mark_labels_current();
+    let generation = lifecycle.begin_reconciliation();
+    assert!(lifecycle.complete_reconciliation(
+        generation,
+        ReconciliationOutcome {
+            errors: 0,
+            truncated: false,
+        },
+    ));
+    let feeds = FeedRegistry::new([
+        FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: format!("{authority}/bebop"),
+            display_name: None,
+            description: None,
+        },
+        FeedDescription {
+            id: "red-tail".to_owned(),
+            boundary: secret_boundary,
+            display_name: None,
+            description: None,
+        },
+    ])
+    .unwrap();
+    let resolver: Arc<dyn IdentityKeyResolver> = Arc::new(StaticResolver(did_key(&key)));
+    let verifier = FeedRequestVerifier::new(
+        "did:web:feedgen.example.test",
+        ["zone.stratos.feedgen.getPostThread".to_owned()],
+        resolver,
+    );
+    let app = router_with_feed_with_request_limit(
+        ServerState {
+            config: config(),
+            feeds,
+            readiness,
+            pds_space_sync: None,
+        },
+        lifecycle,
+        verifier,
+        super::MAX_CONCURRENT_FEED_REQUESTS,
+        None,
+        None,
+        Arc::new(FeedTelemetry::disabled()),
+    );
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("uri", secret_uri)
+        .finish();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/xrpc/zone.stratos.feedgen.getPostThread?{query}"))
+                .header(
+                    "authorization",
+                    format!(
+                        "Bearer {}",
+                        jwt_for(&key, expires_at, "zone.stratos.feedgen.getPostThread")
+                    ),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["error"], "NotFound");
 }

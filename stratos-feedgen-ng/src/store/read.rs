@@ -1962,8 +1962,6 @@ mod tests {
                 boundaries: vec![red_tail.to_owned()],
             },
         ];
-        // 55 direct replies to root -> capped at 50; plus 60 replies to reply-00 and 150 replies
-        // to reply-01 -> tests chunked >100 summaries AND MAX_THREAD_TOTAL_POSTS (250) cap.
         for i in 0..55 {
             let reply_uri = format!("at://did:plc:spikespiegel/zone.stratos.feed.post/r1-{i:03}");
             upserts.push(ProjectionPost {
@@ -2039,8 +2037,264 @@ mod tests {
         );
         let descendant_count: usize = fanout.children_by_parent.values().map(Vec::len).sum();
         assert_eq!(1 + descendant_count, MAX_THREAD_TOTAL_POSTS);
-        // Chunked >100 summaries loaded reply_count for both root and parent_0.
         assert_eq!(fanout.summaries[root].reply_count, 55);
         assert_eq!(fanout.summaries[parent_0].reply_count, 50);
+    }
+
+    #[test]
+    fn load_thread_respects_depth_1_and_parent_height_1_truncation() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let g = "at://did:plc:spikespiegel/zone.stratos.feed.post/gp";
+        let p = "at://did:plc:spikespiegel/zone.stratos.feed.post/p";
+        let f = "at://did:plc:spikespiegel/zone.stratos.feed.post/f";
+        let c1 = "at://did:plc:spikespiegel/zone.stratos.feed.post/c1";
+        let c2 = "at://did:plc:spikespiegel/zone.stratos.feed.post/c2";
+
+        let make = |uri: &str, sort_at: &str, parent: Option<&str>| ProjectionPost {
+            uri: uri.to_owned(),
+            author_did: "did:plc:spikespiegel".to_owned(),
+            cid: "bafy".to_owned(),
+            sort_at: sort_at.to_owned(),
+            indexed_at: sort_at.to_owned(),
+            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+            record_json: match parent {
+                Some(par) => post_record_with_reply("node", par, g),
+                None => br#"{"text":"root"}"#.to_vec(),
+            },
+            blob_refs_json: b"[]".to_vec(),
+            boundaries: vec![bebop.to_owned()],
+        };
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    make(g, "1998-04-03T00:00:01.000Z", None),
+                    make(p, "1998-04-03T00:00:02.000Z", Some(g)),
+                    make(f, "1998-04-03T00:00:03.000Z", Some(p)),
+                    make(c1, "1998-04-03T00:00:04.000Z", Some(f)),
+                    make(c2, "1998-04-03T00:00:05.000Z", Some(c1)),
+                ],
+                deletes: Vec::new(),
+                updated_at: "1998-04-03T00:00:05.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let thread = store
+            .load_thread(f, &[bebop.to_owned()], None, 1, 1, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(thread.ancestors.len(), 1);
+        assert!(matches!(&thread.ancestors[0], ThreadAncestor::Post(post) if post.uri == p));
+        assert_eq!(thread.children_by_parent[f].len(), 1);
+        assert_eq!(thread.children_by_parent[f][0].uri, c1);
+        assert!(!thread.children_by_parent.contains_key(c1));
+    }
+
+    #[test]
+    fn load_thread_hides_expired_and_taken_down_nodes() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let expired_parent = "at://did:plc:spikespiegel/zone.stratos.feed.post/exp-parent";
+        let focal = "at://did:plc:spikespiegel/zone.stratos.feed.post/focal-live";
+        let expired_child = "at://did:plc:spikespiegel/zone.stratos.feed.post/exp-child";
+        let taken_down_child = "at://did:plc:fayevalentine/zone.stratos.feed.post/td-child";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: expired_parent.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyep".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: "1998-04-03T11:00:00.000Z".to_owned(),
+                        record_json: br#"{"text":"expired parent"}"#.to_vec(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: focal.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyfl".to_owned(),
+                        sort_at: MIDDLE.to_owned(),
+                        indexed_at: MIDDLE.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply("live", expired_parent, expired_parent),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: expired_child.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyec".to_owned(),
+                        sort_at: NEWEST.to_owned(),
+                        indexed_at: NEWEST.to_owned(),
+                        retained_at: "1998-04-03T11:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply("expired child", focal, expired_parent),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec![bebop.to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: taken_down_child.to_owned(),
+                    author_did: "did:plc:fayevalentine".to_owned(),
+                    cid: "bafytd".to_owned(),
+                    sort_at: NEWEST.to_owned(),
+                    indexed_at: NEWEST.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("td child", focal, expired_parent),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        store
+            .apply_label_page(
+                "did:web:stratos.example.test",
+                &crate::moderation_label::LabelPage {
+                    cursor: 1,
+                    labels: vec![crate::moderation_label::ModerationLabel {
+                        seq: 1,
+                        subject: crate::moderation_label::LabelSubject::Record {
+                            uri: taken_down_child.to_owned(),
+                            author_did: "did:plc:fayevalentine".to_owned(),
+                        },
+                        neg: false,
+                    }],
+                    skipped_subjects: 0,
+                },
+                NEWEST,
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .load_thread(expired_parent, &[bebop.to_owned()], None, 2, 2, READ_AT)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .load_thread(taken_down_child, &[bebop.to_owned()], None, 2, 2, READ_AT)
+                .unwrap()
+                .is_none()
+        );
+        let thread = store
+            .load_thread(focal, &[bebop.to_owned()], None, 2, 2, READ_AT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            thread.ancestors,
+            vec![ThreadAncestor::NotFound(expired_parent.to_owned())]
+        );
+        assert!(thread.children_by_parent.is_empty());
+    }
+
+    #[test]
+    fn load_thread_populates_repost_and_viewer_state() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let focal = "at://did:plc:spikespiegel/zone.stratos.feed.post/focal-int";
+        let like_uri = "at://did:plc:fayevalentine/app.bsky.feed.like/tl1";
+        let repost_uri = "at://did:plc:fayevalentine/app.bsky.feed.repost/tr1";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: focal.to_owned(),
+                    author_did: "did:plc:spikespiegel".to_owned(),
+                    cid: "bafyfi".to_owned(),
+                    sort_at: OLDEST.to_owned(),
+                    indexed_at: OLDEST.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: br#"{"text":"with interactions"}"#.to_vec(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: OLDEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: Vec::new(),
+                deletes: Vec::new(),
+                updated_at: MIDDLE.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![
+                        ProjectionInteraction {
+                            uri: like_uri.to_owned(),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind: InteractionKind::Like,
+                            subject_uri: focal.to_owned(),
+                            boundary: bebop.to_owned(),
+                            indexed_at: MIDDLE.to_owned(),
+                            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        },
+                        ProjectionInteraction {
+                            uri: repost_uri.to_owned(),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind: InteractionKind::Repost,
+                            subject_uri: focal.to_owned(),
+                            boundary: bebop.to_owned(),
+                            indexed_at: MIDDLE.to_owned(),
+                            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        },
+                    ],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        let thread = store
+            .load_thread(
+                focal,
+                &[bebop.to_owned()],
+                Some("did:plc:fayevalentine"),
+                1,
+                1,
+                READ_AT,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(thread.summaries[focal].like_count, 1);
+        assert_eq!(thread.summaries[focal].repost_count, 1);
+        assert_eq!(
+            thread.summaries[focal].viewer_like.as_deref(),
+            Some(like_uri)
+        );
+        assert_eq!(
+            thread.summaries[focal].viewer_repost.as_deref(),
+            Some(repost_uri)
+        );
     }
 }

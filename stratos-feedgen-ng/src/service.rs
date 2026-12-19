@@ -1007,4 +1007,28 @@ mod tests {
 
         assert!(reader.release(token, posts, 2).is_none());
     }
+
+    #[test]
+    fn concurrent_boundary_revocation_rejects_prepared_thread_release() {
+        let (mut reader, _target) = reader_with_member();
+        reader.establish_session();
+        let boundaries = vec![CREW.to_owned(), "other".to_owned()];
+        let (token, data) = reader
+            .prepare_thread(super::ThreadReadRequest {
+                viewer: Some(FAYE),
+                boundaries: &boundaries,
+                uri: &format!("at://{FAYE}/zone.stratos.feed.post/one"),
+                depth: 6,
+                parent_height: 80,
+                authority_expires_at: 10,
+                now: 1,
+                as_of: OBSERVED,
+            })
+            .unwrap()
+            .unwrap();
+
+        reader.revoke_boundary("other").unwrap();
+
+        assert!(reader.release(token, data, 2).is_none());
+    }
 }

@@ -1727,8 +1727,6 @@ mod tests {
         }])
         .unwrap();
 
-        // Build an 81-post chain (focal at depth 80 -> parentHeight=80) plus an unauthorized
-        // grandparent at hop 81 / unauthorized parent test.
         let mut spike_posts = Vec::new();
         for idx in 0..=80 {
             let uri = format!("at://did:plc:spike/zone.stratos.feed.post/chain-{idx:02}");
@@ -1759,7 +1757,6 @@ mod tests {
                 boundaries: vec!["bebop".to_owned()],
             });
         }
-        // Also create an unserved post + a visible reply to it, and an unauthorized child of chain-80.
         let unserved_parent = "at://did:plc:spike/zone.stratos.feed.post/red-tail-parent";
         let orphan_focal = "at://did:plc:spike/zone.stratos.feed.post/orphan-focal";
         let hidden_child = "at://did:plc:spike/zone.stratos.feed.post/hidden-child";
@@ -1842,7 +1839,6 @@ mod tests {
         }
         assert!(cursor.get("parent").is_none());
 
-        // Unauthorized parent becomes #notFoundPost; unauthorized focal returns PostNotFound.
         let (orphan_bytes, _) = lifecycle
             .serve_viewer_thread(
                 FAYE,
@@ -1882,5 +1878,134 @@ mod tests {
             ),
             Err(FeedServiceError::PostNotFound)
         ));
+    }
+
+    #[test]
+    fn serve_thread_hides_taken_down_parent_and_omits_taken_down_child() {
+        let lifecycle = serving_lifecycle(&[FAYE, JET]);
+        let feeds = FeedRegistry::new([FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: "bebop".to_owned(),
+            display_name: None,
+            description: None,
+        }])
+        .unwrap();
+        let parent_uri = "at://did:plc:spike/zone.stratos.feed.post/td-parent";
+        let focal_uri = "at://did:plc:spike/zone.stratos.feed.post/td-focal";
+        let child_uri = "at://did:plc:jetblack/zone.stratos.feed.post/td-child";
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: parent_uri.to_owned(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                    ProjectionPost {
+                        uri: focal_uri.to_owned(),
+                        record_json: serde_json::to_vec(&serde_json::json!({
+                            "$type": "zone.stratos.feed.post",
+                            "text": "Middle",
+                            "reply": {
+                                "parent": { "uri": parent_uri, "cid": "bafyp" },
+                                "root": { "uri": parent_uri, "cid": "bafyp" }
+                            }
+                        }))
+                        .unwrap(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: JET.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: child_uri.to_owned(),
+                    author_did: JET.to_owned(),
+                    cid: "bafyjc".to_owned(),
+                    sort_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                    indexed_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                    retained_at: LIVE_UNTIL.to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Child",
+                        "reply": {
+                            "parent": { "uri": focal_uri, "cid": "bafyf" },
+                            "root": { "uri": parent_uri, "cid": "bafyp" }
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle
+            .apply_label_page(
+                &crate::moderation_label::LabelPage {
+                    cursor: 1,
+                    skipped_subjects: 0,
+                    labels: vec![
+                        crate::moderation_label::ModerationLabel {
+                            seq: 1,
+                            subject: crate::moderation_label::LabelSubject::Record {
+                                uri: parent_uri.to_owned(),
+                                author_did: SPIKE.to_owned(),
+                            },
+                            neg: false,
+                        },
+                        crate::moderation_label::ModerationLabel {
+                            seq: 2,
+                            subject: crate::moderation_label::LabelSubject::Record {
+                                uri: child_uri.to_owned(),
+                                author_did: JET.to_owned(),
+                            },
+                            neg: false,
+                        },
+                    ],
+                },
+                "2026-09-21T02:02:00.000Z",
+            )
+            .unwrap();
+        lifecycle.mark_labels_current();
+
+        let (bytes, _) = lifecycle
+            .serve_viewer_thread(
+                FAYE,
+                &feeds,
+                crate::feed_service::ThreadQuery {
+                    uri: focal_uri,
+                    depth: 6,
+                    parent_height: 80,
+                    now: NOW,
+                    as_of: AS_OF,
+                    blob_base_url: "https://feedgen.example.test",
+                },
+            )
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            json["thread"]["parent"],
+            serde_json::json!({
+                "$type": "zone.stratos.feedgen.getPostThread#notFoundPost",
+                "uri": parent_uri,
+                "notFound": true,
+            })
+        );
+        assert!(json["thread"].get("replies").is_none());
     }
 }
