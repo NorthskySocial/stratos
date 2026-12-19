@@ -47,8 +47,10 @@ use identity::{
 use moderation::get_moderation_post_thread;
 use posts::get_posts;
 use response::{current_timestamp, private_bytes, private_json, xrpc_error};
-use thread::get_post_thread;
-use viewer_request::{invalid_request, serve_viewer_read, verify_viewer};
+use thread::{get_post_thread, parse_thread_request};
+use viewer_request::{
+    admit_request, invalid_request, run_blocking_read, serve_viewer_read, verify_viewer,
+};
 
 pub(super) struct ServerState {
     pub(super) config: FeedgenConfig,

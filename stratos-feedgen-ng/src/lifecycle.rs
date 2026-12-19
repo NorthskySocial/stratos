@@ -132,13 +132,11 @@ impl ControlLifecycle {
         action(&projection)
     }
 
-    /// Runs `read` against the projection for a viewer whose authorization is current.
-    /// The transition lock keeps reconciliation from changing readiness mid-read.
-    fn with_viewer_projection<T>(
+    /// Runs `read` against the projection while the feed is ready. The transition
+    /// lock keeps reconciliation from changing readiness mid-read.
+    fn with_ready_projection<T>(
         &self,
-        did: &str,
-        now: u64,
-        read: impl FnOnce(FeedViewerAuthorization<'_>, &ProjectionReader) -> Result<T, FeedServiceError>,
+        read: impl FnOnce(&ProjectionReader) -> Result<T, FeedServiceError>,
     ) -> Result<T, FeedServiceError> {
         let _transition = self.transition.lock().expect("lifecycle lock poisoned");
         if !self
@@ -149,21 +147,33 @@ impl ControlLifecycle {
         {
             return Err(FeedServiceError::FeedNotReady);
         }
-        let authorization = self
-            .authorizations
-            .lock()
-            .expect("authorization lock poisoned")
-            .current(did, now)
-            .ok_or(FeedServiceError::AuthorizationUnavailable)?;
         let projection = self.projection.lock().expect("projection lock poisoned");
-        read(
-            FeedViewerAuthorization {
-                did: &authorization.did,
-                boundaries: &authorization.boundaries,
-                expires_at: authorization.expires_at,
-            },
-            &projection,
-        )
+        read(&projection)
+    }
+
+    /// Like `with_ready_projection`, for a viewer whose authorization is current.
+    fn with_viewer_projection<T>(
+        &self,
+        did: &str,
+        now: u64,
+        read: impl FnOnce(FeedViewerAuthorization<'_>, &ProjectionReader) -> Result<T, FeedServiceError>,
+    ) -> Result<T, FeedServiceError> {
+        self.with_ready_projection(|projection| {
+            let authorization = self
+                .authorizations
+                .lock()
+                .expect("authorization lock poisoned")
+                .current(did, now)
+                .ok_or(FeedServiceError::AuthorizationUnavailable)?;
+            read(
+                FeedViewerAuthorization {
+                    did: &authorization.did,
+                    boundaries: &authorization.boundaries,
+                    expires_at: authorization.expires_at,
+                },
+                projection,
+            )
+        })
     }
 
     pub fn serve_viewer_feed(
@@ -210,18 +220,10 @@ impl ControlLifecycle {
         feeds: &FeedRegistry,
         query: crate::feed_service::ThreadQuery<'_>,
     ) -> Result<(Vec<u8>, usize), FeedServiceError> {
-        let _transition = self.transition.lock().expect("lifecycle lock poisoned");
-        if !self
-            .readiness
-            .lock()
-            .expect("readiness lock poisoned")
-            .is_ready()
-        {
-            return Err(FeedServiceError::FeedNotReady);
-        }
-        let projection = self.projection.lock().expect("projection lock poisoned");
-        FeedService::with_policy(feeds, &projection, &self.interaction_policy)
-            .serve_moderation_thread_serialized(query)
+        self.with_ready_projection(|projection| {
+            FeedService::with_policy(feeds, projection, &self.interaction_policy)
+                .serve_moderation_thread_serialized(query)
+        })
     }
 
     pub fn prepare_viewer_blob(

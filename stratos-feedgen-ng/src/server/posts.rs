@@ -17,15 +17,15 @@ pub(super) async fn get_posts(
     let Some(uris) = parse_get_posts_uris(raw_query.as_deref()) else {
         return invalid_request("posts request parameters are invalid");
     };
-    serve_viewer_read(&state, call, move |read| {
-        read.lifecycle
+    serve_viewer_read(&state, call, move |lifecycle, server, call| {
+        lifecycle
             .serve_viewer_posts(
-                &read.viewer_did,
-                &read.server.feeds,
+                &call.viewer_did,
+                &server.feeds,
                 &uris,
-                read.now,
-                &read.as_of,
-                &read.server.config.public_url,
+                call.now,
+                &current_timestamp(),
+                &server.config.public_url,
             )
             .map(|(body, _)| body)
     })

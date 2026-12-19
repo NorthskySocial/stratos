@@ -261,3 +261,25 @@ export function createXrpcHandler<
     }
   }
 }
+
+/**
+ * Collects the contents of an async iterable into a single Uint8Array.
+ * @param stream - The async iterable to collect.
+ * @returns A promise that resolves to a Uint8Array containing the combined contents of the stream.
+ */
+export async function collectStream(
+  stream: AsyncIterable<Uint8Array>,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = []
+  for await (const chunk of stream) {
+    chunks.push(chunk)
+  }
+  const totalLength = chunks.reduce((acc, chunk) => acc + chunk.length, 0)
+  const result = new Uint8Array(totalLength)
+  let offset = 0
+  for (const chunk of chunks) {
+    result.set(chunk, offset)
+    offset += chunk.length
+  }
+  return result
+}
