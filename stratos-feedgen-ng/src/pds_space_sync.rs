@@ -18,8 +18,9 @@ use tokio::{sync::Semaphore, time::Instant};
 
 use crate::{
     config::{
-        MAX_SPACE_CYCLE_VALUES, MAX_SPACE_POLL_BODY_BYTES, SPACE_REPLACEMENT_COOLDOWN,
-        SPACE_REPO_NOT_FOUND_CONFIRMATION, SPACE_REPO_NOT_FOUND_MAX_GAP, SPACE_TARGET_DEADLINE,
+        InteractionPolicy, MAX_SPACE_CYCLE_VALUES, MAX_SPACE_POLL_BODY_BYTES,
+        SPACE_REPLACEMENT_COOLDOWN, SPACE_REPO_NOT_FOUND_CONFIRMATION,
+        SPACE_REPO_NOT_FOUND_MAX_GAP, SPACE_TARGET_DEADLINE,
     },
     credential_manager::SpaceCredentialManager,
     lifecycle::ControlLifecycle,
@@ -188,6 +189,7 @@ pub trait VerifiedSpaceReader: Send + Sync {
         target: &PdsPollTarget,
         deadline: Instant,
         budget: &ValueBudget,
+        policy: &InteractionPolicy,
     ) -> Result<AuthenticatedArchive, AuthenticatedReadError>;
 }
 
@@ -260,14 +262,16 @@ impl VerifiedSpaceReader for PinnedVerifiedReader {
         target: &PdsPollTarget,
         deadline: Instant,
         budget: &ValueBudget,
+        policy: &InteractionPolicy,
     ) -> Result<AuthenticatedArchive, AuthenticatedReadError> {
         self.client
-            .read_repo_archive_authenticated(
+            .read_repo_archive_authenticated_with_policy(
                 self.kem_keys.as_ref(),
                 &target.space_uri,
                 &target.did,
                 deadline,
                 budget,
+                policy,
             )
             .await
     }
@@ -340,6 +344,7 @@ pub struct PdsSpaceSynchronizer {
     credentials: Arc<SpaceCredentialManager>,
     clock: Arc<dyn SyncClock>,
     limits: SyncLimits,
+    interaction_policy: InteractionPolicy,
     target_locks: Arc<Mutex<BTreeMap<String, Arc<TargetLock>>>>,
     cooldowns: Mutex<BTreeMap<String, Instant>>,
     repo_not_found: Mutex<BTreeMap<String, RepoNotFoundAnswers>>,
@@ -457,11 +462,17 @@ impl PdsSpaceSynchronizer {
             credentials,
             clock,
             limits: SyncLimits::default(),
+            interaction_policy: InteractionPolicy::default(),
             target_locks: Arc::new(Mutex::new(BTreeMap::new())),
             cooldowns: Mutex::new(BTreeMap::new()),
             repo_not_found: Mutex::new(BTreeMap::new()),
             replacement_slot: Semaphore::new(1),
         }
+    }
+
+    pub fn with_interaction_policy(mut self, policy: InteractionPolicy) -> Self {
+        self.interaction_policy = policy;
+        self
     }
 
     /// Runs one cycle for `target` under the per-target lock and the absolute
@@ -778,7 +789,11 @@ impl Cycle<'_> {
         if commit.rev() < base.rev.as_str() {
             return PollEnd::NeedsReplacement;
         }
-        let change_set = match ChangeSet::apply(base.state.clone(), &ops) {
+        let change_set = match ChangeSet::apply_with_policy(
+            base.state.clone(),
+            &ops,
+            &self.synchronizer.interaction_policy,
+        ) {
             Ok(change_set) => change_set,
             // The host's ops do not follow what is held.
             Err(ChangeSetRefusal::PreviousMismatch) => return PollEnd::NeedsReplacement,
@@ -793,7 +808,7 @@ impl Cycle<'_> {
         if change_set
             .changes()
             .iter()
-            .any(|change| change.value_missing())
+            .any(|change| change.value_missing_with_policy(&self.synchronizer.interaction_policy))
         {
             return PollEnd::NeedsReplacement;
         }
@@ -866,7 +881,12 @@ impl Cycle<'_> {
         credential: &Arc<HeldSpaceCredential>,
     ) -> VerifiedSyncOutcome {
         let archive = match reader
-            .read_archive(self.target, self.deadline, &self.budget)
+            .read_archive(
+                self.target,
+                self.deadline,
+                &self.budget,
+                &self.synchronizer.interaction_policy,
+            )
             .await
         {
             Ok(archive) => archive,

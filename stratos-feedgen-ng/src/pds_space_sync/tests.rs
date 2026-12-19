@@ -116,10 +116,23 @@ impl Scene {
 
     fn with_limits(limits: SyncLimits) -> Self {
         let store = EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap();
-        Self::with_store(store, limits)
+        Self::with_store_and_policy(store, limits, crate::config::InteractionPolicy::default())
     }
 
-    fn with_store(mut store: EncryptedStore, limits: SyncLimits) -> Self {
+    fn with_interaction_policy(policy: crate::config::InteractionPolicy) -> Self {
+        let store = EncryptedStore::open_memory(StorageKey::from_bytes([7; 32])).unwrap();
+        Self::with_store_and_policy(store, SyncLimits::default(), policy)
+    }
+
+    fn with_store(store: EncryptedStore, limits: SyncLimits) -> Self {
+        Self::with_store_and_policy(store, limits, crate::config::InteractionPolicy::default())
+    }
+
+    fn with_store_and_policy(
+        mut store: EncryptedStore,
+        limits: SyncLimits,
+        policy: crate::config::InteractionPolicy,
+    ) -> Self {
         store
             .replace_pds_space_members(
                 BOUNDARY,
@@ -137,7 +150,8 @@ impl Scene {
                 Arc::new(Mutex::new(FeedReadinessGate::default())),
                 AUTHORITY,
             )
-            .unwrap(),
+            .unwrap()
+            .with_interaction_policy(policy.clone()),
         );
         let host = TestHost::serving(SPACE);
         host.hold(FAYE, HostRepo::new(1));
@@ -155,7 +169,8 @@ impl Scene {
             )),
             Arc::clone(&clock) as _,
         )
-        .with_limits(limits);
+        .with_limits(limits)
+        .with_interaction_policy(policy);
         Self {
             lifecycle,
             host,
@@ -3687,4 +3702,92 @@ async fn a_full_cooldown_map_refuses_a_new_replacement_and_never_shortens_a_cool
     );
     assert!(ed_wrote_nothing);
     assert_eq!(SyncLimits::default().cooldown_capacity, 4_096);
+}
+
+#[tokio::test]
+async fn disabled_collection_preserves_set_hash_in_archive_and_poll_without_projecting() {
+    use crate::{config::InteractionPolicy, store::InteractionKind};
+
+    let policy = InteractionPolicy::new([InteractionKind::Repost]);
+    let scene = Scene::with_interaction_policy(policy.clone());
+    let swordfish_space_uri = format!("{SPACE}/{FAYE}/{POST}/swordfish");
+    let repost_of_swordfish =
+        || json!({ "$type": REPOST, "subject": { "uri": swordfish_space_uri } });
+    let like_of_space_post = || json!({ "$type": LIKE, "subject": { "uri": swordfish_space_uri } });
+
+    // Initial getRepo archive sync with post + like + disabled repost.
+    scene.host.edit(FAYE, |repo| {
+        repo.put(2, POST, "swordfish", post("See you space cowboy"));
+        repo.put(3, LIKE, "like-1", like_of_space_post());
+        repo.put(4, REPOST, "repost-1", repost_of_swordfish());
+    });
+
+    assert_eq!(scene.cycle(FAYE).await, VerifiedSyncOutcome::Replaced);
+    assert_eq!(scene.host.archives_requested(), 1);
+    assert_eq!(scene.base_digest(FAYE), scene.host_digest(FAYE));
+    assert_eq!(scene.base(FAYE).unwrap().record_count, 3);
+    assert_eq!(
+        scene.served_uris(),
+        std::slice::from_ref(&swordfish_space_uri)
+    );
+    assert_eq!(
+        scene.interactions(),
+        [(
+            format!("{SPACE}/{FAYE}/{LIKE}/like-1"),
+            "like".to_owned(),
+            swordfish_space_uri.clone(),
+            BOUNDARY.to_owned(),
+        )]
+    );
+    let space_repo_rows = scene
+        .lifecycle
+        .read(|projection| projection.space_repo_records());
+    assert_eq!(space_repo_rows.len(), 3);
+    assert!(
+        space_repo_rows
+            .iter()
+            .any(|(collection, rkey, _)| collection == REPOST && rkey == "repost-1")
+    );
+
+    // Incremental listRepoOps poll with another post + like + disabled repost.
+    scene.host.edit(FAYE, |repo| {
+        repo.put(5, POST, "hammerhead", post("Ganymede elegy"));
+        repo.put(6, LIKE, "like-2", like_of_space_post());
+        repo.put(7, REPOST, "repost-2", repost_of_swordfish());
+    });
+
+    assert_eq!(scene.cycle(FAYE).await, VerifiedSyncOutcome::Promoted);
+    assert_eq!(
+        scene.host.archives_requested(),
+        1,
+        "disabled repost must not trigger archive fallback"
+    );
+    assert_eq!(scene.base_digest(FAYE), scene.host_digest(FAYE));
+    assert_eq!(scene.base(FAYE).unwrap().record_count, 6);
+    assert_eq!(
+        scene.interactions(),
+        [
+            (
+                format!("{SPACE}/{FAYE}/{LIKE}/like-1"),
+                "like".to_owned(),
+                swordfish_space_uri.clone(),
+                BOUNDARY.to_owned(),
+            ),
+            (
+                format!("{SPACE}/{FAYE}/{LIKE}/like-2"),
+                "like".to_owned(),
+                swordfish_space_uri,
+                BOUNDARY.to_owned(),
+            ),
+        ]
+    );
+    let space_repo_rows_after = scene
+        .lifecycle
+        .read(|projection| projection.space_repo_records());
+    assert_eq!(space_repo_rows_after.len(), 6);
+    assert!(
+        space_repo_rows_after
+            .iter()
+            .any(|(collection, rkey, _)| collection == REPOST && rkey == "repost-2")
+    );
 }

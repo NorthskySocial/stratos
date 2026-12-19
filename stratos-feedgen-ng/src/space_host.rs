@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use url::Url;
 
 use crate::{
-    config::MAX_SPACE_POLL_BODY_BYTES,
+    config::{InteractionPolicy, MAX_SPACE_POLL_BODY_BYTES},
     identifier::Did,
     identity::{PrivateCidr, is_public_address, parse_private_cidrs},
     space_archive::{
@@ -27,7 +27,7 @@ use crate::{
         verify_commit_response,
     },
     space_record::{RecordDecodeRefusal, decode_record},
-    space_sync::{MAX_SPACE_PAGE_OPS, is_projected_collection},
+    space_sync::{MAX_SPACE_PAGE_OPS, is_projected_collection_with_policy},
     space_value_budget::{ValueBudget, count_values},
     store::VerifiedSpaceRecord,
 };
@@ -291,11 +291,40 @@ impl PinnedSpaceHostClient {
         deadline: Instant,
         budget: &ValueBudget,
     ) -> Result<AuthenticatedArchive, AuthenticatedReadError> {
+        self.read_repo_archive_authenticated_with_policy(
+            kem_keys,
+            space_uri,
+            actor_did,
+            deadline,
+            budget,
+            &InteractionPolicy::default(),
+        )
+        .await
+    }
+
+    pub async fn read_repo_archive_authenticated_with_policy(
+        &self,
+        kem_keys: &dyn AuthorKemKeyResolver,
+        space_uri: &str,
+        actor_did: &str,
+        deadline: Instant,
+        budget: &ValueBudget,
+        policy: &InteractionPolicy,
+    ) -> Result<AuthenticatedArchive, AuthenticatedReadError> {
         let query = RepoArchiveQuery {
             space_uri,
             actor_did,
         };
-        authenticated_archive_read(self, kem_keys, &query, deadline, &decode_record, budget).await
+        authenticated_archive_read_with_policy(
+            self,
+            kem_keys,
+            &query,
+            deadline,
+            &decode_record,
+            budget,
+            policy,
+        )
+        .await
     }
 }
 
@@ -533,6 +562,7 @@ pub(crate) async fn authenticated_read(
 pub(crate) type RecordDecoder<'a> =
     dyn Fn(&[u8]) -> Result<(Cid, Value), RecordDecodeRefusal> + Sync + 'a;
 
+#[cfg(test)]
 pub(crate) async fn authenticated_archive_read(
     transport: &dyn RepoArchiveTransport,
     kem_keys: &dyn AuthorKemKeyResolver,
@@ -541,8 +571,29 @@ pub(crate) async fn authenticated_archive_read(
     decode: &RecordDecoder<'_>,
     budget: &ValueBudget,
 ) -> Result<AuthenticatedArchive, AuthenticatedReadError> {
+    authenticated_archive_read_with_policy(
+        transport,
+        kem_keys,
+        query,
+        deadline,
+        decode,
+        budget,
+        &InteractionPolicy::default(),
+    )
+    .await
+}
+
+pub(crate) async fn authenticated_archive_read_with_policy(
+    transport: &dyn RepoArchiveTransport,
+    kem_keys: &dyn AuthorKemKeyResolver,
+    query: &RepoArchiveQuery<'_>,
+    deadline: Instant,
+    decode: &RecordDecoder<'_>,
+    budget: &ValueBudget,
+    policy: &InteractionPolicy,
+) -> Result<AuthenticatedArchive, AuthenticatedReadError> {
     read_with_key_refresh(kem_keys, query.actor_did, deadline, |kem_key| {
-        archive_attempt(transport, kem_key, query, deadline, decode, budget)
+        archive_attempt(transport, kem_key, query, deadline, decode, budget, policy)
     })
     .await
 }
@@ -610,6 +661,7 @@ async fn archive_attempt(
     deadline: Instant,
     decode: &RecordDecoder<'_>,
     budget: &ValueBudget,
+    policy: &InteractionPolicy,
 ) -> Result<AuthenticatedArchive, AuthenticatedReadError> {
     let secret = encapsulate(&kem_key).map_err(|_| AuthenticatedReadError::KemKeyInvalid)?;
     let context = MacRequestContext::new(secret, query.actor_did, query.space_uri);
@@ -638,7 +690,7 @@ async fn archive_attempt(
             .next_item()
             .map_err(AuthenticatedReadError::Archive)?
         {
-            collector.accept(item, decode, budget)?;
+            collector.accept(item, decode, budget, policy)?;
         }
     }
     reader.finish().map_err(AuthenticatedReadError::Archive)?;
@@ -662,6 +714,7 @@ impl ArchiveCollector {
         item: ArchiveItem,
         decode: &RecordDecoder<'_>,
         budget: &ValueBudget,
+        policy: &InteractionPolicy,
     ) -> Result<(), AuthenticatedReadError> {
         match item {
             ArchiveItem::Metadata(metadata) => {
@@ -690,14 +743,15 @@ impl ArchiveCollector {
                 // The record was held to its bytes by the decoder; the digest
                 // covers its CID, so a value nothing will project is dropped
                 // here, uncounted, instead of being held until the store sees it.
-                let value = if is_projected_collection(path_of_record.collection()) {
-                    budget
-                        .charge(count_values(&value))
-                        .map_err(|_| AuthenticatedReadError::OverBudget)?;
-                    Some(value)
-                } else {
-                    None
-                };
+                let value =
+                    if is_projected_collection_with_policy(path_of_record.collection(), policy) {
+                        budget
+                            .charge(count_values(&value))
+                            .map_err(|_| AuthenticatedReadError::OverBudget)?;
+                        Some(value)
+                    } else {
+                        None
+                    };
                 prefix.records.push(VerifiedSpaceRecord {
                     path: path_of_record,
                     cid,
@@ -1350,6 +1404,8 @@ mod authenticated_read_tests {
     use p256::{SecretKey, elliptic_curve::sec1::ToSec1Point};
     use serde_json::json;
     use sha2::Sha256;
+
+    use crate::space_sync::is_projected_collection;
     use tokio::time::Instant;
 
     use super::*;

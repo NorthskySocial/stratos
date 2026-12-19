@@ -9,13 +9,14 @@ use cid::{Cid, Version};
 use serde_json::{Map, Value};
 
 use crate::{
+    config::InteractionPolicy,
     identifier::{Did, RecordUri, SpaceUri},
     space_mac::{MacVerifiedCommit, is_tid},
     space_record::{RecordRefusal, check_cid_text, encode_record, record_cid},
     space_set_hash::{RecordPath, RecordPathError, SetHashState, set_hash_element},
     space_sync::{
         MAX_CID_BYTES, MAX_CURSOR_BYTES, MAX_SPACE_PAGE_OPS, is_admitted_record,
-        is_projected_collection, serialize_bounded,
+        is_projected_collection_with_policy, serialize_bounded,
     },
     space_value_budget::{BodyCountRefusal, ValueBudget, count_body_values},
     store::{SpaceStageMutation, is_utc_timestamp},
@@ -322,9 +323,13 @@ impl PathChange {
     /// its record: the path changes, nothing can be projected from it. A record
     /// of another collection never keeps its value, so it is never missing one.
     pub fn value_missing(&self) -> bool {
+        self.value_missing_with_policy(&InteractionPolicy::default())
+    }
+
+    pub fn value_missing_with_policy(&self, policy: &InteractionPolicy) -> bool {
         self.cid.is_some()
             && self.value.is_none()
-            && is_projected_collection(self.path.collection())
+            && is_projected_collection_with_policy(self.path.collection(), policy)
     }
 }
 
@@ -340,6 +345,14 @@ impl ChangeSet {
     /// op's value is held to its CID; the change set keeps the values of the
     /// collections the projection reads and no others.
     pub fn apply(base: SetHashState, ops: &[RepoOp]) -> Result<Self, ChangeSetRefusal> {
+        Self::apply_with_policy(base, ops, &InteractionPolicy::default())
+    }
+
+    pub fn apply_with_policy(
+        base: SetHashState,
+        ops: &[RepoOp],
+        policy: &InteractionPolicy,
+    ) -> Result<Self, ChangeSetRefusal> {
         let mut state = base;
         let mut changes: Vec<PathChange> = Vec::new();
         let mut position: HashMap<(&str, &str), usize> = HashMap::new();
@@ -376,7 +389,7 @@ impl ChangeSet {
             change.value = op
                 .value
                 .as_ref()
-                .filter(|_| is_projected_collection(op.path.collection()))
+                .filter(|_| is_projected_collection_with_policy(op.path.collection(), policy))
                 .cloned();
         }
         Ok(Self { state, changes })
@@ -447,13 +460,29 @@ pub fn projection_mutations(
     changes: &[PathChange],
     observed_at: &str,
 ) -> Result<Vec<SpaceStageMutation>, ProjectionRefusal> {
+    projection_mutations_with_policy(
+        space,
+        author,
+        changes,
+        observed_at,
+        &InteractionPolicy::default(),
+    )
+}
+
+pub fn projection_mutations_with_policy(
+    space: &SpaceUri,
+    author: &Did,
+    changes: &[PathChange],
+    observed_at: &str,
+    policy: &InteractionPolicy,
+) -> Result<Vec<SpaceStageMutation>, ProjectionRefusal> {
     if !is_utc_timestamp(observed_at) {
         return Err(ProjectionRefusal::InvalidTimestamp);
     }
     let mut mutations = Vec::new();
     for change in changes {
         let collection = change.path.collection();
-        if !is_projected_collection(collection) {
+        if !is_projected_collection_with_policy(collection, policy) {
             continue;
         }
         let uri = space.record_uri(author, collection, change.path.rkey());

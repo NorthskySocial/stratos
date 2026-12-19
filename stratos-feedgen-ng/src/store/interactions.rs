@@ -4,7 +4,7 @@ use super::*;
 const INTERACTION_ROW_OVERHEAD_BYTES: i64 = 64;
 pub(crate) const MAX_SUBJECT_URI_BYTES: usize = 2_048;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum InteractionKind {
     Like,
     Repost,
@@ -261,21 +261,7 @@ impl EncryptedStore {
         &self,
         uris: &[String],
     ) -> Result<Vec<String>, StoreError> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT boundary FROM interaction WHERE uri = ?1")
-            .map_err(StoreError::Open)?;
-        let mut boundaries = Vec::new();
-        for uri in uris {
-            let rows = statement
-                .query_map([uri], |row| row.get(0))
-                .map_err(StoreError::Open)?;
-            boundaries.extend(
-                rows.collect::<Result<Vec<String>, _>>()
-                    .map_err(StoreError::Open)?,
-            );
-        }
-        Ok(boundaries)
+        self.boundaries_for_uris("SELECT boundary FROM interaction WHERE uri = ?1", uris)
     }
 }
 

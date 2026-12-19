@@ -415,9 +415,21 @@ impl EncryptedStore {
     }
 
     pub fn list_boundaries_for_uris(&self, uris: &[String]) -> Result<Vec<String>, StoreError> {
+        self.boundaries_for_uris(
+            "SELECT boundary FROM post_boundary WHERE uri = ?1 ORDER BY boundary ASC",
+            uris,
+        )
+    }
+
+    /// Collects the boundary column `statement_sql` yields for each URI, in URI order.
+    pub(super) fn boundaries_for_uris(
+        &self,
+        statement_sql: &str,
+        uris: &[String],
+    ) -> Result<Vec<String>, StoreError> {
         let mut statement = self
             .connection
-            .prepare("SELECT boundary FROM post_boundary WHERE uri = ?1 ORDER BY boundary ASC")
+            .prepare(statement_sql)
             .map_err(StoreError::Open)?;
         let mut boundaries = Vec::new();
         for uri in uris {

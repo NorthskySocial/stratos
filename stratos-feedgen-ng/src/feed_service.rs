@@ -2,11 +2,12 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
+    config::InteractionPolicy,
     cursor::FeedCursor,
     feeds::FeedRegistry,
     identifier::RecordUri,
     service::{PostsReadRequest, ProjectionReader, ReadRequest, ThreadReadRequest},
-    store::{StoreError, ThreadAncestor, ThreadData},
+    store::{InteractionKind, StoreError, ThreadAncestor, ThreadData},
 };
 
 #[derive(Clone, Copy)]
@@ -222,14 +223,29 @@ impl std::fmt::Display for FeedServiceError {
 
 impl std::error::Error for FeedServiceError {}
 
+static DEFAULT_INTERACTION_POLICY: InteractionPolicy = InteractionPolicy::empty();
+
 pub struct FeedService<'a> {
     feeds: &'a FeedRegistry,
     reader: &'a ProjectionReader,
+    policy: &'a InteractionPolicy,
 }
 
 impl<'a> FeedService<'a> {
     pub fn new(feeds: &'a FeedRegistry, reader: &'a ProjectionReader) -> Self {
-        Self { feeds, reader }
+        Self::with_policy(feeds, reader, &DEFAULT_INTERACTION_POLICY)
+    }
+
+    pub fn with_policy(
+        feeds: &'a FeedRegistry,
+        reader: &'a ProjectionReader,
+        policy: &'a InteractionPolicy,
+    ) -> Self {
+        Self {
+            feeds,
+            reader,
+            policy,
+        }
     }
 
     #[cfg(test)]
@@ -300,7 +316,7 @@ impl<'a> FeedService<'a> {
                 .into_iter()
                 .map(|post| {
                     let summary = summaries.remove(&post.uri).unwrap_or_default();
-                    to_post_view(post, summary, &visible_boundaries, &blob_urls)
+                    to_post_view(post, summary, &visible_boundaries, &blob_urls, self.policy)
                 })
                 .collect::<Result<_, _>>()?,
         };
@@ -351,7 +367,8 @@ impl<'a> FeedService<'a> {
         let Some(data) = maybe_data else {
             return Err(FeedServiceError::PostNotFound);
         };
-        let response = assemble_thread_response(data, &visible_boundaries, &blob_urls)?;
+        let response =
+            assemble_thread_response(data, &visible_boundaries, &blob_urls, self.policy)?;
         let bytes =
             serde_json::to_vec(&response).map_err(|_| FeedServiceError::InvalidProjection)?;
         self.reader
@@ -404,7 +421,13 @@ impl<'a> FeedService<'a> {
                 .into_iter()
                 .map(|post| {
                     let summary = summaries.remove(&post.uri).unwrap_or_default();
-                    to_feed_view_post(post, summary, authorization.boundaries, &blob_urls)
+                    to_feed_view_post(
+                        post,
+                        summary,
+                        authorization.boundaries,
+                        &blob_urls,
+                        self.policy,
+                    )
                 })
                 .collect::<Result<_, _>>()?,
         };
@@ -417,9 +440,10 @@ fn to_feed_view_post(
     summary: crate::store::InteractionSummary,
     viewer_boundaries: &[String],
     blob_urls: &BlobUrlBuilder,
+    policy: &InteractionPolicy,
 ) -> Result<FeedViewPost, FeedServiceError> {
     Ok(FeedViewPost {
-        post: to_post_view(post, summary, viewer_boundaries, blob_urls)?,
+        post: to_post_view(post, summary, viewer_boundaries, blob_urls, policy)?,
     })
 }
 
@@ -428,8 +452,11 @@ pub(crate) fn to_post_view(
     summary: crate::store::InteractionSummary,
     visible_boundaries: &[String],
     blob_urls: &BlobUrlBuilder,
+    policy: &InteractionPolicy,
 ) -> Result<PostView, FeedServiceError> {
     let blobs = blob_views(&post, blob_urls);
+    let allow_like = policy.allows_kind(InteractionKind::Like);
+    let allow_repost = policy.allows_kind(InteractionKind::Repost);
     Ok(PostView {
         uri: post.uri,
         cid: post.cid,
@@ -445,10 +472,17 @@ pub(crate) fn to_post_view(
             .into_iter()
             .filter(|boundary| visible_boundaries.contains(boundary))
             .collect(),
-        like_count: summary.like_count,
-        repost_count: summary.repost_count,
+        like_count: if allow_like { summary.like_count } else { 0 },
+        repost_count: if allow_repost {
+            summary.repost_count
+        } else {
+            0
+        },
         reply_count: summary.reply_count,
-        viewer: ViewerState::from_records(summary.viewer_like, summary.viewer_repost),
+        viewer: ViewerState::from_records(
+            summary.viewer_like.filter(|_| allow_like),
+            summary.viewer_repost.filter(|_| allow_repost),
+        ),
     })
 }
 
@@ -456,6 +490,7 @@ pub(crate) fn assemble_thread_response(
     data: ThreadData,
     visible_boundaries: &[String],
     blob_urls: &BlobUrlBuilder,
+    policy: &InteractionPolicy,
 ) -> Result<PostThreadResponse, FeedServiceError> {
     let mut summaries = data.summaries;
     let mut children_by_parent = data.children_by_parent;
@@ -469,7 +504,7 @@ pub(crate) fn assemble_thread_response(
             }),
             ThreadAncestor::Post(post) => {
                 let summary = summaries.remove(&post.uri).unwrap_or_default();
-                let view = to_post_view(post, summary, visible_boundaries, blob_urls)?;
+                let view = to_post_view(post, summary, visible_boundaries, blob_urls, policy)?;
                 ThreadNode::Post(Box::new(ThreadViewPost {
                     r#type: THREAD_VIEW_POST_TYPE,
                     post: view,
@@ -481,13 +516,20 @@ pub(crate) fn assemble_thread_response(
     }
     let focal_uri = data.focal.uri.clone();
     let focal_summary = summaries.remove(&focal_uri).unwrap_or_default();
-    let focal_view = to_post_view(data.focal, focal_summary, visible_boundaries, blob_urls)?;
+    let focal_view = to_post_view(
+        data.focal,
+        focal_summary,
+        visible_boundaries,
+        blob_urls,
+        policy,
+    )?;
     let replies = build_thread_replies(
         &focal_uri,
         &mut children_by_parent,
         &mut summaries,
         visible_boundaries,
         blob_urls,
+        policy,
     )?;
     Ok(PostThreadResponse {
         thread: ThreadNode::Post(Box::new(ThreadViewPost {
@@ -505,6 +547,7 @@ fn build_thread_replies(
     summaries: &mut std::collections::BTreeMap<String, crate::store::InteractionSummary>,
     visible_boundaries: &[String],
     blob_urls: &BlobUrlBuilder,
+    policy: &InteractionPolicy,
 ) -> Result<Vec<ThreadViewPost>, FeedServiceError> {
     let Some(children) = children_by_parent.remove(parent_uri) else {
         return Ok(Vec::new());
@@ -513,13 +556,14 @@ fn build_thread_replies(
     for child in children {
         let child_uri = child.uri.clone();
         let summary = summaries.remove(&child_uri).unwrap_or_default();
-        let post = to_post_view(child, summary, visible_boundaries, blob_urls)?;
+        let post = to_post_view(child, summary, visible_boundaries, blob_urls, policy)?;
         let replies = build_thread_replies(
             &child_uri,
             children_by_parent,
             summaries,
             visible_boundaries,
             blob_urls,
+            policy,
         )?;
         nodes.push(ThreadViewPost {
             r#type: THREAD_VIEW_POST_TYPE,
@@ -2007,5 +2051,195 @@ mod tests {
             })
         );
         assert!(json["thread"].get("replies").is_none());
+    }
+
+    #[test]
+    fn interaction_policy_suppresses_disabled_interactions_across_feed_posts_and_thread() {
+        use crate::config::InteractionPolicy;
+
+        let policy = InteractionPolicy::new([InteractionKind::Repost]);
+        let lifecycle = serving_lifecycle(&[FAYE]).with_interaction_policy(policy.clone());
+        let feeds = FeedRegistry::new([FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: "bebop".to_owned(),
+            display_name: None,
+            description: None,
+        }])
+        .unwrap();
+
+        let parent_uri = "at://did:plc:spike/zone.stratos.feed.post/parent";
+        let focal_uri = SPIKE_POST;
+        let child_uri = "at://did:plc:spike/zone.stratos.feed.post/child";
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: parent_uri.to_owned(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                    ProjectionPost {
+                        uri: focal_uri.to_owned(),
+                        record_json: serde_json::to_vec(&serde_json::json!({
+                            "$type": "zone.stratos.feed.post",
+                            "text": "Bang",
+                            "reply": {
+                                "parent": { "uri": parent_uri, "cid": "bafyp" },
+                                "root": { "uri": parent_uri, "cid": "bafyp" }
+                            }
+                        }))
+                        .unwrap(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                    ProjectionPost {
+                        uri: child_uri.to_owned(),
+                        record_json: serde_json::to_vec(&serde_json::json!({
+                            "$type": "zone.stratos.feed.post",
+                            "text": "Reply",
+                            "reply": {
+                                "parent": { "uri": focal_uri, "cid": "bafyreia" },
+                                "root": { "uri": parent_uri, "cid": "bafyp" }
+                            }
+                        }))
+                        .unwrap(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        // Pre-existing like + repost rows in SQLite from before reposts were disabled.
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: FAYE.to_owned(),
+                sequence: 1,
+                upserts: Vec::new(),
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T01:01:00.000Z".to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![
+                        ProjectionInteraction {
+                            uri: format!("at://{FAYE}/app.bsky.feed.like/like-1"),
+                            actor_did: FAYE.to_owned(),
+                            kind: InteractionKind::Like,
+                            subject_uri: focal_uri.to_owned(),
+                            boundary: "bebop".to_owned(),
+                            indexed_at: "2026-09-21T01:01:00.000Z".to_owned(),
+                            retained_at: LIVE_UNTIL.to_owned(),
+                        },
+                        ProjectionInteraction {
+                            uri: format!("at://{FAYE}/app.bsky.feed.repost/repost-1"),
+                            actor_did: FAYE.to_owned(),
+                            kind: InteractionKind::Repost,
+                            subject_uri: focal_uri.to_owned(),
+                            boundary: "bebop".to_owned(),
+                            indexed_at: "2026-09-21T01:01:00.000Z".to_owned(),
+                            retained_at: LIVE_UNTIL.to_owned(),
+                        },
+                    ],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        let (feed_bytes, _) = lifecycle
+            .serve_viewer_feed(FAYE, &feeds, query("bebop", None))
+            .unwrap();
+        let feed_json: serde_json::Value = serde_json::from_slice(&feed_bytes).unwrap();
+        let feed_post = feed_json["feed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["post"]["uri"] == focal_uri)
+            .unwrap()["post"]
+            .clone();
+        assert_eq!(feed_post["likeCount"], 1);
+        assert_eq!(
+            feed_post["viewer"]["like"],
+            format!("at://{FAYE}/app.bsky.feed.like/like-1")
+        );
+        assert_eq!(feed_post["repostCount"], 0);
+        assert!(feed_post["viewer"].get("repost").is_none());
+
+        let (posts_bytes, _) = lifecycle
+            .serve_viewer_posts(
+                FAYE,
+                &feeds,
+                &[focal_uri.to_owned()],
+                NOW,
+                AS_OF,
+                "https://feedgen.example.test",
+            )
+            .unwrap();
+        let posts_json: serde_json::Value = serde_json::from_slice(&posts_bytes).unwrap();
+        assert_eq!(posts_json["posts"][0]["likeCount"], 1);
+        assert_eq!(
+            posts_json["posts"][0]["viewer"]["like"],
+            format!("at://{FAYE}/app.bsky.feed.like/like-1")
+        );
+        assert_eq!(posts_json["posts"][0]["repostCount"], 0);
+        assert!(posts_json["posts"][0]["viewer"].get("repost").is_none());
+
+        let (thread_bytes, _) = lifecycle
+            .serve_viewer_thread(
+                FAYE,
+                &feeds,
+                crate::feed_service::ThreadQuery {
+                    uri: focal_uri,
+                    depth: 2,
+                    parent_height: 2,
+                    now: NOW,
+                    as_of: AS_OF,
+                    blob_base_url: "https://feedgen.example.test",
+                },
+            )
+            .unwrap();
+        let thread_json: serde_json::Value = serde_json::from_slice(&thread_bytes).unwrap();
+        let focal_thread_post = &thread_json["thread"]["post"];
+        assert_eq!(focal_thread_post["likeCount"], 1);
+        assert_eq!(
+            focal_thread_post["viewer"]["like"],
+            format!("at://{FAYE}/app.bsky.feed.like/like-1")
+        );
+        assert_eq!(focal_thread_post["repostCount"], 0);
+        assert!(focal_thread_post["viewer"].get("repost").is_none());
+
+        // Direct FeedService::with_policy check disabling likes instead.
+        let like_disabled = InteractionPolicy::new([InteractionKind::Like]);
+        lifecycle.read(|reader| {
+            let service = FeedService::with_policy(&feeds, reader, &like_disabled);
+            let response = service
+                .serve(
+                    ViewerAuthorization {
+                        did: FAYE,
+                        boundaries: &["bebop".to_owned()],
+                        expires_at: NOW + 60,
+                    },
+                    query("bebop", None),
+                )
+                .unwrap();
+            let post = &response
+                .feed
+                .iter()
+                .find(|item| item.post.uri == focal_uri)
+                .unwrap()
+                .post;
+            assert_eq!(post.like_count, 0);
+            assert_eq!(post.viewer.like, None);
+            assert_eq!(post.repost_count, 1);
+            assert_eq!(
+                post.viewer.repost.as_deref(),
+                Some(format!("at://{FAYE}/app.bsky.feed.repost/repost-1").as_str())
+            );
+        });
     }
 }

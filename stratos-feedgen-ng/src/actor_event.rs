@@ -8,7 +8,7 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::{
     authority::normalize_boundary,
-    config::MAX_ACTOR_FRAME_BYTES,
+    config::{InteractionPolicy, MAX_ACTOR_FRAME_BYTES},
     identifier::{Did, RecordUri},
     store::{
         ActorPage, InteractionChanges, InteractionKind, MAX_SUBJECT_URI_BYTES,
@@ -52,6 +52,24 @@ pub fn parse_actor_commit(
     authorized_boundaries: &BTreeSet<String>,
     retained_at: &str,
 ) -> Result<Option<ActorPage>, ActorEventError> {
+    parse_actor_commit_with_policy(
+        frame,
+        service_did,
+        actor_did,
+        authorized_boundaries,
+        retained_at,
+        &InteractionPolicy::default(),
+    )
+}
+
+pub fn parse_actor_commit_with_policy(
+    frame: &[u8],
+    service_did: &str,
+    actor_did: &str,
+    authorized_boundaries: &BTreeSet<String>,
+    retained_at: &str,
+    policy: &InteractionPolicy,
+) -> Result<Option<ActorPage>, ActorEventError> {
     if frame.len() > MAX_ACTOR_FRAME_BYTES {
         return Err(ActorEventError::FrameTooLarge);
     }
@@ -90,11 +108,12 @@ pub fn parse_actor_commit(
         let path = operation.path.trim_start_matches('/');
         let Some(record_key) = path.strip_prefix(&format!("{POST_COLLECTION}/")) else {
             if let Some((kind, record_key)) = interaction_route(path) {
-                match interaction_mutation(&operation, kind, record_key, &context) {
-                    Some((uri, mutation)) => {
+                match interaction_mutation(&operation, kind, record_key, &context, policy) {
+                    InteractionParseOutcome::Mutation(uri, mutation) => {
                         interaction_mutations.insert(uri, mutation);
                     }
-                    None => skipped_interactions += 1,
+                    InteractionParseOutcome::Disabled => {}
+                    InteractionParseOutcome::Skipped => skipped_interactions += 1,
                 }
             } else if operation_action(&operation).is_none() {
                 // Only likes and reposts may carry an unreadable action.
@@ -207,6 +226,12 @@ fn interaction_route(path: &str) -> Option<(InteractionKind, &str)> {
     Some((kind, record_key))
 }
 
+enum InteractionParseOutcome {
+    Mutation(String, InteractionMutation),
+    Disabled,
+    Skipped,
+}
+
 /// A like or repost that cannot be read is skipped rather than failing the
 /// frame, so one bad record cannot stall an actor's stream or its posts.
 fn interaction_mutation(
@@ -214,7 +239,8 @@ fn interaction_mutation(
     kind: InteractionKind,
     record_key: &str,
     context: &InteractionContext<'_>,
-) -> Option<(String, InteractionMutation)> {
+    policy: &InteractionPolicy,
+) -> InteractionParseOutcome {
     let uri = format!(
         "at://{}/{}/{record_key}",
         context.actor_did,
@@ -224,28 +250,59 @@ fn interaction_mutation(
         Ok(RecordUri::Repo {
             author, collection, ..
         }) if author.as_str() == context.actor_did && collection == kind.collection() => {}
-        _ => return None,
+        _ => {
+            return if policy.allows_kind(kind) {
+                InteractionParseOutcome::Skipped
+            } else {
+                InteractionParseOutcome::Disabled
+            };
+        }
     }
-    let mutation = match operation_action(operation)? {
-        "delete" => InteractionMutation::Delete,
+    let Some(action) = operation_action(operation) else {
+        return if policy.allows_kind(kind) {
+            InteractionParseOutcome::Skipped
+        } else {
+            InteractionParseOutcome::Disabled
+        };
+    };
+    if action == "delete" {
+        return InteractionParseOutcome::Mutation(uri, InteractionMutation::Delete);
+    }
+    if !policy.allows_kind(kind) {
+        return InteractionParseOutcome::Disabled;
+    }
+    let mutation = match action {
         "create" | "update" => {
-            let record = operation.record.as_ref()?;
+            let Some(record) = operation.record.as_ref() else {
+                return InteractionParseOutcome::Skipped;
+            };
             if record_type(record) != Some(kind.collection()) {
-                return None;
+                return InteractionParseOutcome::Skipped;
             }
-            let subject_uri = map_field(record, "subject")
+            let Some(subject_uri) = map_field(record, "subject")
                 .and_then(|subject| map_field(subject, "uri"))
                 .and_then(text_value)
-                .filter(|subject_uri| subject_uri.len() <= MAX_SUBJECT_URI_BYTES)?;
-            RecordUri::parse(subject_uri).ok()?;
+                .filter(|subject_uri| subject_uri.len() <= MAX_SUBJECT_URI_BYTES)
+            else {
+                return InteractionParseOutcome::Skipped;
+            };
+            if RecordUri::parse(subject_uri).is_err() {
+                return InteractionParseOutcome::Skipped;
+            }
             let boundary = operation
                 .boundary
                 .as_ref()
                 .or_else(|| map_field(record, "boundary"));
             let boundaries = match boundary {
                 Some(boundary) => {
-                    current_boundaries(boundary, context.service_did, context.authorized_boundaries)
-                        .ok()?
+                    match current_boundaries(
+                        boundary,
+                        context.service_did,
+                        context.authorized_boundaries,
+                    ) {
+                        Ok(boundaries) => boundaries,
+                        Err(_) => return InteractionParseOutcome::Skipped,
+                    }
                 }
                 None => Vec::new(),
             };
@@ -260,12 +317,12 @@ fn interaction_mutation(
                     retained_at: context.retained_at.to_owned(),
                 })),
                 Err(boundaries) if boundaries.is_empty() => InteractionMutation::Delete,
-                Err(_) => return None,
+                Err(_) => return InteractionParseOutcome::Skipped,
             }
         }
-        _ => return None,
+        _ => return InteractionParseOutcome::Skipped,
     };
-    Some((uri, mutation))
+    InteractionParseOutcome::Mutation(uri, mutation)
 }
 
 #[derive(Deserialize)]
@@ -1628,5 +1685,97 @@ mod tests {
 
         assert!(page.interactions.upserts.is_empty());
         assert_eq!(page.interactions.deletes, [faye_uri(LIKE, "one")]);
+    }
+
+    #[test]
+    fn disabled_collection_ignores_upserts_without_skip_spam_and_allows_deletes() {
+        use super::{
+            InteractionContext, InteractionParseOutcome, interaction_mutation,
+            parse_actor_commit_with_policy,
+        };
+        use crate::config::InteractionPolicy;
+
+        let policy = InteractionPolicy::new([InteractionKind::Repost]);
+        let auth = authorized();
+        let context = InteractionContext {
+            service_did: SERVICE,
+            actor_did: "did:plc:faye",
+            authorized_boundaries: &auth,
+            indexed_at: "1998-04-03T00:00:00.000Z",
+            retained_at: "1998-05-03T00:00:00.000Z",
+        };
+        let create_repost = interaction_op(
+            "create",
+            "app.bsky.feed.repost/one",
+            Some(valid_body(REPOST)),
+            Some(boundary(&["bebop"])),
+        );
+        assert!(matches!(
+            interaction_mutation(
+                &super::RawOperation {
+                    action: Some(CborValue::Text(create_repost.action.to_owned())),
+                    path: create_repost.path.to_owned(),
+                    cid: create_repost.cid,
+                    record: create_repost.record,
+                    boundary: create_repost.boundary,
+                },
+                InteractionKind::Repost,
+                "one",
+                &context,
+                &policy,
+            ),
+            InteractionParseOutcome::Disabled
+        ));
+
+        let page = parse_actor_commit_with_policy(
+            &frame_of_values(vec![
+                with_action(
+                    interaction_op(
+                        "create",
+                        "app.bsky.feed.repost/one",
+                        Some(valid_body(REPOST)),
+                        Some(boundary(&["bebop"])),
+                    ),
+                    Some(text("create")),
+                ),
+                with_action(
+                    interaction_op(
+                        "update",
+                        "app.bsky.feed.repost/two",
+                        Some(valid_body(REPOST)),
+                        Some(boundary(&["bebop"])),
+                    ),
+                    Some(text("update")),
+                ),
+                with_action(
+                    valid_like("app.bsky.feed.repost/three", REPOST),
+                    Some(CborValue::Integer(7)),
+                ),
+                with_action(
+                    interaction_op("delete", "app.bsky.feed.repost/four", None, None),
+                    Some(text("delete")),
+                ),
+                with_action(
+                    interaction_op(
+                        "create",
+                        "app.bsky.feed.like/five",
+                        Some(valid_body(LIKE)),
+                        Some(boundary(&["bebop"])),
+                    ),
+                    Some(text("create")),
+                ),
+            ]),
+            SERVICE,
+            "did:plc:faye",
+            &auth,
+            "1998-05-03T00:00:00.000Z",
+            &policy,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(page.interactions.upserts.len(), 1);
+        assert_eq!(page.interactions.upserts[0].uri, faye_uri(LIKE, "five"));
+        assert_eq!(page.interactions.deletes, [faye_uri(REPOST, "four")]);
     }
 }
