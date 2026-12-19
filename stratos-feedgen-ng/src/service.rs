@@ -8,8 +8,8 @@ use crate::{
     store::{
         ActorEnrollment, ActorPage, ActorSyncState, EncryptedStore, EnrollmentReconciliation,
         FeedPage, FeedPost, InteractionSummary, LabelPageEffects, LabelScopeAlignment,
-        PdsSpaceMember, ProjectionCompaction, StoreError, StoreInterrupt, VerifiedSpaceBase,
-        VerifiedSpaceRecord, VerifiedSpaceTarget,
+        PdsSpaceMember, ProjectionCompaction, StoreError, StoreInterrupt, ThreadData,
+        VerifiedSpaceBase, VerifiedSpaceRecord, VerifiedSpaceTarget,
     },
 };
 use std::collections::BTreeSet;
@@ -34,6 +34,18 @@ pub struct PostsReadRequest<'a> {
     pub viewer: &'a str,
     pub boundaries: &'a [String],
     pub uris: &'a [String],
+    pub authority_expires_at: u64,
+    pub now: u64,
+    pub as_of: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct ThreadReadRequest<'a> {
+    pub viewer: Option<&'a str>,
+    pub boundaries: &'a [String],
+    pub uri: &'a str,
+    pub depth: u16,
+    pub parent_height: u16,
     pub authority_expires_at: u64,
     pub now: u64,
     pub as_of: &'a str,
@@ -431,6 +443,29 @@ impl ProjectionReader {
             summaries.entry(uri).or_default().reply_count = count;
         }
         Ok(Some((token, posts, summaries)))
+    }
+
+    pub fn prepare_thread(
+        &self,
+        request: ThreadReadRequest<'_>,
+    ) -> Result<Option<(ReadToken, Option<ThreadData>)>, StoreError> {
+        let Some(token) = self.admission.begin_boundaries(
+            request.viewer,
+            request.boundaries,
+            request.authority_expires_at,
+            request.now,
+        ) else {
+            return Ok(None);
+        };
+        let data = self.store.load_thread(
+            request.uri,
+            request.boundaries,
+            request.viewer,
+            request.depth,
+            request.parent_height,
+            request.as_of,
+        )?;
+        Ok(Some((token, data)))
     }
     pub fn prepare_blob(
         &self,
@@ -971,5 +1006,29 @@ mod tests {
         reader.revoke_boundary("other").unwrap();
 
         assert!(reader.release(token, posts, 2).is_none());
+    }
+
+    #[test]
+    fn concurrent_boundary_revocation_rejects_prepared_thread_release() {
+        let (mut reader, _target) = reader_with_member();
+        reader.establish_session();
+        let boundaries = vec![CREW.to_owned(), "other".to_owned()];
+        let (token, data) = reader
+            .prepare_thread(super::ThreadReadRequest {
+                viewer: Some(FAYE),
+                boundaries: &boundaries,
+                uri: &format!("at://{FAYE}/zone.stratos.feed.post/one"),
+                depth: 6,
+                parent_height: 80,
+                authority_expires_at: 10,
+                now: 1,
+                as_of: OBSERVED,
+            })
+            .unwrap()
+            .unwrap();
+
+        reader.revoke_boundary("other").unwrap();
+
+        assert!(reader.release(token, data, 2).is_none());
     }
 }

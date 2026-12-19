@@ -1779,6 +1779,95 @@ export const stratosLexicons: LexiconDoc[] = [
 },
 {
   "lexicon": 1,
+  "id": "zone.stratos.feedgen.getPostThread",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Fetch a boundary-scoped post thread across Stratos and PDS custody. Requires service-auth.",
+      "parameters": {
+        "type": "params",
+        "required": ["uri"],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Record URI in at:// or at:space/ form."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 6
+          },
+          "parentHeight": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 80,
+            "default": 80
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["thread"],
+          "properties": {
+            "thread": {
+              "type": "union",
+              "refs": ["#threadViewPost", "#notFoundPost"]
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotFound"
+        },
+        {
+          "name": "FeedNotReady"
+        }
+      ]
+    },
+    "threadViewPost": {
+      "type": "object",
+      "required": ["post"],
+      "properties": {
+        "post": {
+          "type": "ref",
+          "ref": "zone.stratos.feedgen.getFeed#postView"
+        },
+        "parent": {
+          "type": "union",
+          "refs": ["#threadViewPost", "#notFoundPost"]
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#threadViewPost"
+          }
+        }
+      }
+    },
+    "notFoundPost": {
+      "type": "object",
+      "required": ["uri", "notFound"],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "notFound": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    }
+  }
+},
+{
+  "lexicon": 1,
   "id": "zone.stratos.feedgen.getPosts",
   "defs": {
     "main": {

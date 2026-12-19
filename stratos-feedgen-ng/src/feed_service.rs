@@ -5,8 +5,8 @@ use crate::{
     cursor::FeedCursor,
     feeds::FeedRegistry,
     identifier::RecordUri,
-    service::{PostsReadRequest, ProjectionReader, ReadRequest},
-    store::StoreError,
+    service::{PostsReadRequest, ProjectionReader, ReadRequest, ThreadReadRequest},
+    store::{StoreError, ThreadAncestor, ThreadData},
 };
 
 #[derive(Clone, Copy)]
@@ -37,6 +37,51 @@ pub struct FeedResponse {
 #[derive(Serialize)]
 pub struct FeedViewPost {
     pub post: PostView,
+}
+
+#[derive(Clone, Copy)]
+pub struct ThreadQuery<'a> {
+    pub uri: &'a str,
+    pub depth: u16,
+    pub parent_height: u16,
+    pub now: u64,
+    pub as_of: &'a str,
+    pub blob_base_url: &'a str,
+}
+
+const THREAD_VIEW_POST_TYPE: &str = "zone.stratos.feedgen.getPostThread#threadViewPost";
+const NOT_FOUND_POST_TYPE: &str = "zone.stratos.feedgen.getPostThread#notFoundPost";
+
+#[derive(Serialize)]
+pub struct PostThreadResponse {
+    pub thread: ThreadNode,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ThreadNode {
+    Post(Box<ThreadViewPost>),
+    NotFound(NotFoundPost),
+}
+
+#[derive(Serialize)]
+pub struct NotFoundPost {
+    #[serde(rename = "$type")]
+    pub r#type: &'static str,
+    pub uri: String,
+    #[serde(rename = "notFound")]
+    pub not_found: bool,
+}
+
+#[derive(Serialize)]
+pub struct ThreadViewPost {
+    #[serde(rename = "$type")]
+    pub r#type: &'static str,
+    pub post: PostView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Box<ThreadNode>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<ThreadViewPost>,
 }
 
 #[derive(Serialize)]
@@ -155,6 +200,7 @@ pub enum FeedServiceError {
     AuthorizationUnavailable,
     UnknownFeed,
     BoundaryMismatch,
+    PostNotFound,
     FeedNotReady,
     InvalidProjection,
     Store(StoreError),
@@ -166,6 +212,7 @@ impl std::fmt::Display for FeedServiceError {
             Self::AuthorizationUnavailable => "viewer authorization is unavailable",
             Self::UnknownFeed => "configured feed was not found",
             Self::BoundaryMismatch => "viewer is not authorized for the configured feed",
+            Self::PostNotFound => "post was not found",
             Self::FeedNotReady => "feed is unavailable while authorization state is reconciling",
             Self::InvalidProjection => "feed projection contains an invalid record",
             Self::Store(error) => return write!(formatter, "feed projection failed: {error}"),
@@ -266,6 +313,53 @@ impl<'a> FeedService<'a> {
             .ok_or(FeedServiceError::FeedNotReady)
     }
 
+    pub(crate) fn serve_thread_serialized(
+        &self,
+        authorization: ViewerAuthorization<'_>,
+        query: ThreadQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        let blob_urls = BlobUrlBuilder::new(query.blob_base_url)?;
+        let mut visible_boundaries: Vec<String> = self
+            .feeds
+            .list()
+            .filter(|feed| {
+                authorization
+                    .boundaries
+                    .iter()
+                    .any(|boundary| boundary == &feed.boundary)
+            })
+            .map(|feed| feed.boundary.clone())
+            .collect();
+        visible_boundaries.sort_unstable();
+        visible_boundaries.dedup();
+        let Some((token, maybe_data)) = self
+            .reader
+            .prepare_thread(ThreadReadRequest {
+                viewer: Some(authorization.did),
+                boundaries: &visible_boundaries,
+                uri: query.uri,
+                depth: query.depth,
+                parent_height: query.parent_height,
+                authority_expires_at: authorization.expires_at,
+                now: query.now,
+                as_of: query.as_of,
+            })
+            .map_err(FeedServiceError::Store)?
+        else {
+            return Err(FeedServiceError::FeedNotReady);
+        };
+        let Some(data) = maybe_data else {
+            return Err(FeedServiceError::PostNotFound);
+        };
+        let response = assemble_thread_response(data, &visible_boundaries, &blob_urls)?;
+        let bytes =
+            serde_json::to_vec(&response).map_err(|_| FeedServiceError::InvalidProjection)?;
+        self.reader
+            .release(token, bytes, query.now)
+            .map(|bytes| (bytes, 1))
+            .ok_or(FeedServiceError::FeedNotReady)
+    }
+
     fn prepare(
         &self,
         authorization: ViewerAuthorization<'_>,
@@ -356,6 +450,85 @@ pub(crate) fn to_post_view(
         reply_count: summary.reply_count,
         viewer: ViewerState::from_records(summary.viewer_like, summary.viewer_repost),
     })
+}
+
+pub(crate) fn assemble_thread_response(
+    data: ThreadData,
+    visible_boundaries: &[String],
+    blob_urls: &BlobUrlBuilder,
+) -> Result<PostThreadResponse, FeedServiceError> {
+    let mut summaries = data.summaries;
+    let mut children_by_parent = data.children_by_parent;
+    let mut parent_node: Option<Box<ThreadNode>> = None;
+    for ancestor in data.ancestors.into_iter().rev() {
+        parent_node = Some(Box::new(match ancestor {
+            ThreadAncestor::NotFound(uri) => ThreadNode::NotFound(NotFoundPost {
+                r#type: NOT_FOUND_POST_TYPE,
+                uri,
+                not_found: true,
+            }),
+            ThreadAncestor::Post(post) => {
+                let summary = summaries.remove(&post.uri).unwrap_or_default();
+                let view = to_post_view(post, summary, visible_boundaries, blob_urls)?;
+                ThreadNode::Post(Box::new(ThreadViewPost {
+                    r#type: THREAD_VIEW_POST_TYPE,
+                    post: view,
+                    parent: parent_node,
+                    replies: Vec::new(),
+                }))
+            }
+        }));
+    }
+    let focal_uri = data.focal.uri.clone();
+    let focal_summary = summaries.remove(&focal_uri).unwrap_or_default();
+    let focal_view = to_post_view(data.focal, focal_summary, visible_boundaries, blob_urls)?;
+    let replies = build_thread_replies(
+        &focal_uri,
+        &mut children_by_parent,
+        &mut summaries,
+        visible_boundaries,
+        blob_urls,
+    )?;
+    Ok(PostThreadResponse {
+        thread: ThreadNode::Post(Box::new(ThreadViewPost {
+            r#type: THREAD_VIEW_POST_TYPE,
+            post: focal_view,
+            parent: parent_node,
+            replies,
+        })),
+    })
+}
+
+fn build_thread_replies(
+    parent_uri: &str,
+    children_by_parent: &mut std::collections::BTreeMap<String, Vec<crate::store::FeedPost>>,
+    summaries: &mut std::collections::BTreeMap<String, crate::store::InteractionSummary>,
+    visible_boundaries: &[String],
+    blob_urls: &BlobUrlBuilder,
+) -> Result<Vec<ThreadViewPost>, FeedServiceError> {
+    let Some(children) = children_by_parent.remove(parent_uri) else {
+        return Ok(Vec::new());
+    };
+    let mut nodes = Vec::with_capacity(children.len());
+    for child in children {
+        let child_uri = child.uri.clone();
+        let summary = summaries.remove(&child_uri).unwrap_or_default();
+        let post = to_post_view(child, summary, visible_boundaries, blob_urls)?;
+        let replies = build_thread_replies(
+            &child_uri,
+            children_by_parent,
+            summaries,
+            visible_boundaries,
+            blob_urls,
+        )?;
+        nodes.push(ThreadViewPost {
+            r#type: THREAD_VIEW_POST_TYPE,
+            post,
+            parent: None,
+            replies,
+        });
+    }
+    Ok(nodes)
 }
 
 fn blob_views(post: &crate::store::FeedPost, urls: &BlobUrlBuilder) -> Option<Vec<BlobView>> {
@@ -1541,5 +1714,298 @@ mod tests {
         assert_eq!(posts[1]["replyCount"], 1);
         assert_eq!(posts[1]["viewer"]["like"], like_uri);
         assert_eq!(posts[1]["viewer"]["likeBoundary"], "bebop");
+    }
+
+    #[test]
+    fn serve_thread_handles_not_found_parent_hidden_children_and_deep_iterative_fold() {
+        let lifecycle = serving_lifecycle(&[FAYE, JET]);
+        let feeds = FeedRegistry::new([FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: "bebop".to_owned(),
+            display_name: None,
+            description: None,
+        }])
+        .unwrap();
+
+        let mut spike_posts = Vec::new();
+        for idx in 0..=80 {
+            let uri = format!("at://did:plc:spike/zone.stratos.feed.post/chain-{idx:02}");
+            let mut value = serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": format!("Chain {idx}"),
+                "createdAt": format!("2026-09-21T01:{:02}:00.000Z", idx % 60),
+            });
+            if idx > 0 {
+                let parent = format!(
+                    "at://did:plc:spike/zone.stratos.feed.post/chain-{:02}",
+                    idx - 1
+                );
+                value["reply"] = serde_json::json!({
+                    "parent": { "uri": parent, "cid": "bafyp" },
+                    "root": { "uri": "at://did:plc:spike/zone.stratos.feed.post/chain-00", "cid": "bafy0" }
+                });
+            }
+            spike_posts.push(ProjectionPost {
+                uri,
+                author_did: SPIKE.to_owned(),
+                cid: format!("bafyc{idx:02}"),
+                sort_at: format!("2026-09-21T01:{:02}:{:02}.000Z", idx / 60, idx % 60),
+                indexed_at: "2026-09-21T01:00:00.000Z".to_owned(),
+                retained_at: LIVE_UNTIL.to_owned(),
+                record_json: serde_json::to_vec(&value).unwrap(),
+                blob_refs_json: b"[]".to_vec(),
+                boundaries: vec!["bebop".to_owned()],
+            });
+        }
+        let unserved_parent = "at://did:plc:spike/zone.stratos.feed.post/red-tail-parent";
+        let orphan_focal = "at://did:plc:spike/zone.stratos.feed.post/orphan-focal";
+        let hidden_child = "at://did:plc:spike/zone.stratos.feed.post/hidden-child";
+        let chain_80 = "at://did:plc:spike/zone.stratos.feed.post/chain-80";
+        spike_posts.push(ProjectionPost {
+            uri: unserved_parent.to_owned(),
+            boundaries: vec!["red-tail".to_owned()],
+            ..reader_post()
+        });
+        spike_posts.push(ProjectionPost {
+            uri: orphan_focal.to_owned(),
+            record_json: serde_json::to_vec(&serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Orphan",
+                "reply": {
+                    "parent": { "uri": unserved_parent, "cid": "bafyp" },
+                    "root": { "uri": unserved_parent, "cid": "bafyp" }
+                }
+            }))
+            .unwrap(),
+            boundaries: vec!["bebop".to_owned()],
+            ..reader_post()
+        });
+        spike_posts.push(ProjectionPost {
+            uri: hidden_child.to_owned(),
+            record_json: serde_json::to_vec(&serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Hidden",
+                "reply": {
+                    "parent": { "uri": chain_80, "cid": "bafyc80" },
+                    "root": { "uri": chain_80, "cid": "bafyc80" }
+                }
+            }))
+            .unwrap(),
+            boundaries: vec!["red-tail".to_owned()],
+            ..reader_post()
+        });
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: spike_posts,
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let (chain_bytes, _) = lifecycle
+            .serve_viewer_thread(
+                FAYE,
+                &feeds,
+                crate::feed_service::ThreadQuery {
+                    uri: chain_80,
+                    depth: 6,
+                    parent_height: 80,
+                    now: NOW,
+                    as_of: AS_OF,
+                    blob_base_url: "https://feedgen.example.test",
+                },
+            )
+            .unwrap();
+        let chain_json: serde_json::Value = serde_json::from_slice(&chain_bytes).unwrap();
+        assert_eq!(
+            chain_json["thread"]["$type"],
+            "zone.stratos.feedgen.getPostThread#threadViewPost"
+        );
+        assert!(chain_json["thread"].get("replies").is_none());
+        let mut cursor = &chain_json["thread"];
+        for expected_idx in (0..=80).rev() {
+            assert_eq!(
+                cursor["post"]["uri"],
+                format!("at://did:plc:spike/zone.stratos.feed.post/chain-{expected_idx:02}")
+            );
+            if expected_idx > 0 {
+                cursor = &cursor["parent"];
+            }
+        }
+        assert!(cursor.get("parent").is_none());
+
+        let (orphan_bytes, _) = lifecycle
+            .serve_viewer_thread(
+                FAYE,
+                &feeds,
+                crate::feed_service::ThreadQuery {
+                    uri: orphan_focal,
+                    depth: 6,
+                    parent_height: 80,
+                    now: NOW,
+                    as_of: AS_OF,
+                    blob_base_url: "https://feedgen.example.test",
+                },
+            )
+            .unwrap();
+        let orphan_json: serde_json::Value = serde_json::from_slice(&orphan_bytes).unwrap();
+        assert_eq!(
+            orphan_json["thread"]["parent"],
+            serde_json::json!({
+                "$type": "zone.stratos.feedgen.getPostThread#notFoundPost",
+                "uri": unserved_parent,
+                "notFound": true,
+            })
+        );
+
+        assert!(matches!(
+            lifecycle.serve_viewer_thread(
+                FAYE,
+                &feeds,
+                crate::feed_service::ThreadQuery {
+                    uri: unserved_parent,
+                    depth: 6,
+                    parent_height: 80,
+                    now: NOW,
+                    as_of: AS_OF,
+                    blob_base_url: "https://feedgen.example.test",
+                },
+            ),
+            Err(FeedServiceError::PostNotFound)
+        ));
+    }
+
+    #[test]
+    fn serve_thread_hides_taken_down_parent_and_omits_taken_down_child() {
+        let lifecycle = serving_lifecycle(&[FAYE, JET]);
+        let feeds = FeedRegistry::new([FeedDescription {
+            id: "bebop".to_owned(),
+            boundary: "bebop".to_owned(),
+            display_name: None,
+            description: None,
+        }])
+        .unwrap();
+        let parent_uri = "at://did:plc:spike/zone.stratos.feed.post/td-parent";
+        let focal_uri = "at://did:plc:spike/zone.stratos.feed.post/td-focal";
+        let child_uri = "at://did:plc:jetblack/zone.stratos.feed.post/td-child";
+
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: SPIKE.to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: parent_uri.to_owned(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                    ProjectionPost {
+                        uri: focal_uri.to_owned(),
+                        record_json: serde_json::to_vec(&serde_json::json!({
+                            "$type": "zone.stratos.feed.post",
+                            "text": "Middle",
+                            "reply": {
+                                "parent": { "uri": parent_uri, "cid": "bafyp" },
+                                "root": { "uri": parent_uri, "cid": "bafyp" }
+                            }
+                        }))
+                        .unwrap(),
+                        boundaries: vec!["bebop".to_owned()],
+                        ..reader_post()
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:00:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle
+            .apply_actor_page(ActorPage {
+                authority_did: AUTHORITY.to_owned(),
+                actor_did: JET.to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: child_uri.to_owned(),
+                    author_did: JET.to_owned(),
+                    cid: "bafyjc".to_owned(),
+                    sort_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                    indexed_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                    retained_at: LIVE_UNTIL.to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "Child",
+                        "reply": {
+                            "parent": { "uri": focal_uri, "cid": "bafyf" },
+                            "root": { "uri": parent_uri, "cid": "bafyp" }
+                        }
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: "2026-09-21T02:01:00.000Z".to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        lifecycle
+            .apply_label_page(
+                &crate::moderation_label::LabelPage {
+                    cursor: 1,
+                    skipped_subjects: 0,
+                    labels: vec![
+                        crate::moderation_label::ModerationLabel {
+                            seq: 1,
+                            subject: crate::moderation_label::LabelSubject::Record {
+                                uri: parent_uri.to_owned(),
+                                author_did: SPIKE.to_owned(),
+                            },
+                            neg: false,
+                        },
+                        crate::moderation_label::ModerationLabel {
+                            seq: 2,
+                            subject: crate::moderation_label::LabelSubject::Record {
+                                uri: child_uri.to_owned(),
+                                author_did: JET.to_owned(),
+                            },
+                            neg: false,
+                        },
+                    ],
+                },
+                "2026-09-21T02:02:00.000Z",
+            )
+            .unwrap();
+        lifecycle.mark_labels_current();
+
+        let (bytes, _) = lifecycle
+            .serve_viewer_thread(
+                FAYE,
+                &feeds,
+                crate::feed_service::ThreadQuery {
+                    uri: focal_uri,
+                    depth: 6,
+                    parent_height: 80,
+                    now: NOW,
+                    as_of: AS_OF,
+                    blob_base_url: "https://feedgen.example.test",
+                },
+            )
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            json["thread"]["parent"],
+            serde_json::json!({
+                "$type": "zone.stratos.feedgen.getPostThread#notFoundPost",
+                "uri": parent_uri,
+                "notFound": true,
+            })
+        );
+        assert!(json["thread"].get("replies").is_none());
     }
 }

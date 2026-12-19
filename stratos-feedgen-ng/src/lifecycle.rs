@@ -124,47 +124,14 @@ impl ControlLifecycle {
         action(&projection)
     }
 
-    pub fn serve_viewer_feed(
+    /// Runs `read` against the projection for a viewer whose authorization is current.
+    /// The transition lock keeps reconciliation from changing readiness mid-read.
+    fn with_viewer_projection<T>(
         &self,
         did: &str,
-        feeds: &FeedRegistry,
-        query: FeedQuery<'_>,
-    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
-        let _transition = self.transition.lock().expect("lifecycle lock poisoned");
-        if !self
-            .readiness
-            .lock()
-            .expect("readiness lock poisoned")
-            .is_ready()
-        {
-            return Err(FeedServiceError::FeedNotReady);
-        }
-        let authorization = self
-            .authorizations
-            .lock()
-            .expect("authorization lock poisoned")
-            .current(did, query.now)
-            .ok_or(FeedServiceError::AuthorizationUnavailable)?;
-        let projection = self.projection.lock().expect("projection lock poisoned");
-        FeedService::new(feeds, &projection).serve_serialized(
-            FeedViewerAuthorization {
-                did: &authorization.did,
-                boundaries: &authorization.boundaries,
-                expires_at: authorization.expires_at,
-            },
-            query,
-        )
-    }
-
-    pub fn serve_viewer_posts(
-        &self,
-        did: &str,
-        feeds: &FeedRegistry,
-        uris: &[String],
         now: u64,
-        as_of: &str,
-        blob_base_url: &str,
-    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        read: impl FnOnce(FeedViewerAuthorization<'_>, &ProjectionReader) -> Result<T, FeedServiceError>,
+    ) -> Result<T, FeedServiceError> {
         let _transition = self.transition.lock().expect("lifecycle lock poisoned");
         if !self
             .readiness
@@ -181,17 +148,56 @@ impl ControlLifecycle {
             .current(did, now)
             .ok_or(FeedServiceError::AuthorizationUnavailable)?;
         let projection = self.projection.lock().expect("projection lock poisoned");
-        FeedService::new(feeds, &projection).serve_posts_serialized(
+        read(
             FeedViewerAuthorization {
                 did: &authorization.did,
                 boundaries: &authorization.boundaries,
                 expires_at: authorization.expires_at,
             },
-            uris,
-            now,
-            as_of,
-            blob_base_url,
+            &projection,
         )
+    }
+
+    pub fn serve_viewer_feed(
+        &self,
+        did: &str,
+        feeds: &FeedRegistry,
+        query: FeedQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        self.with_viewer_projection(did, query.now, |authorization, projection| {
+            FeedService::new(feeds, projection).serve_serialized(authorization, query)
+        })
+    }
+
+    pub fn serve_viewer_posts(
+        &self,
+        did: &str,
+        feeds: &FeedRegistry,
+        uris: &[String],
+        now: u64,
+        as_of: &str,
+        blob_base_url: &str,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        self.with_viewer_projection(did, now, |authorization, projection| {
+            FeedService::new(feeds, projection).serve_posts_serialized(
+                authorization,
+                uris,
+                now,
+                as_of,
+                blob_base_url,
+            )
+        })
+    }
+
+    pub fn serve_viewer_thread(
+        &self,
+        did: &str,
+        feeds: &FeedRegistry,
+        query: crate::feed_service::ThreadQuery<'_>,
+    ) -> Result<(Vec<u8>, usize), FeedServiceError> {
+        self.with_viewer_projection(did, query.now, |authorization, projection| {
+            FeedService::new(feeds, projection).serve_thread_serialized(authorization, query)
+        })
     }
 
     pub fn prepare_viewer_blob(
@@ -206,48 +212,34 @@ impl ControlLifecycle {
         if !matches!(RecordUri::parse(uri), Ok(RecordUri::Repo { .. })) {
             return Ok(None);
         }
-        let _transition = self.transition.lock().expect("lifecycle lock poisoned");
-        if !self
-            .readiness
-            .lock()
-            .expect("readiness lock poisoned")
-            .is_ready()
-        {
-            return Err(FeedServiceError::FeedNotReady);
-        }
-        let authorization = self
-            .authorizations
-            .lock()
-            .expect("authorization lock poisoned")
-            .current(did, now)
-            .ok_or(FeedServiceError::AuthorizationUnavailable)?;
-        let projection = self.projection.lock().expect("projection lock poisoned");
-        let Some(post) = projection
-            .blob_post(uri, as_of)
-            .map_err(FeedServiceError::Store)?
-        else {
-            return Ok(None);
-        };
-        let Some(boundary) = post.boundaries.iter().find(|boundary| {
-            authorization.boundaries.contains(boundary)
-                && feeds.list().any(|feed| &feed.boundary == *boundary)
-        }) else {
-            return Ok(None);
-        };
-        projection
-            .prepare_blob(
-                crate::service::ReadRequest {
-                    viewer: &authorization.did,
-                    boundary,
-                    authority_expires_at: authorization.expires_at,
-                    now,
-                    cursor: None,
-                    limit: 1,
-                    as_of,
-                },
-                uri,
-            )
-            .map_err(FeedServiceError::Store)
+        self.with_viewer_projection(did, now, |authorization, projection| {
+            let Some(post) = projection
+                .blob_post(uri, as_of)
+                .map_err(FeedServiceError::Store)?
+            else {
+                return Ok(None);
+            };
+            let Some(boundary) = post.boundaries.iter().find(|boundary| {
+                authorization.boundaries.contains(boundary)
+                    && feeds.list().any(|feed| &feed.boundary == *boundary)
+            }) else {
+                return Ok(None);
+            };
+            projection
+                .prepare_blob(
+                    crate::service::ReadRequest {
+                        viewer: authorization.did,
+                        boundary,
+                        authority_expires_at: authorization.expires_at,
+                        now,
+                        cursor: None,
+                        limit: 1,
+                        as_of,
+                    },
+                    uri,
+                )
+                .map_err(FeedServiceError::Store)
+        })
     }
 
     pub fn release_blob<T>(
