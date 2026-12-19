@@ -2539,12 +2539,41 @@ mod tests {
             assert_eq!(empty_count, 0);
             let empty_json: serde_json::Value = serde_json::from_slice(&empty_bytes).unwrap();
             assert_eq!(empty_json, serde_json::json!({ "notifications": [] }));
+
+            // Malformed cursor falls back to the first page.
+            let (malformed_bytes, malformed_count) = service
+                .serve_notifications_serialized(
+                    ViewerAuthorization {
+                        did: SPIKE,
+                        boundaries: &["bebop".to_owned()],
+                        expires_at: NOW + 60,
+                    },
+                    crate::feed_service::NotificationsQuery {
+                        cursor: Some("not-a-valid-cursor"),
+                        ..notif_query
+                    },
+                )
+                .unwrap();
+            assert_eq!(malformed_count, 1);
+            let malformed_json: serde_json::Value =
+                serde_json::from_slice(&malformed_bytes).unwrap();
+            assert_eq!(malformed_json["notifications"][0]["reason"], "reply");
         });
 
         // Unready lifecycle with empty visible_boundaries still fails closed with FeedNotReady.
+        lifecycle
+            .apply_viewer_authorization(
+                AuthorityGrant {
+                    did: ED.to_owned(),
+                    boundaries: vec!["nonexistent".to_owned()],
+                    expires_at: NOW + 60,
+                },
+                NOW,
+            )
+            .unwrap();
         lifecycle.begin_reconciliation();
         assert!(matches!(
-            lifecycle.serve_viewer_notifications(SPIKE, &feeds, notif_query),
+            lifecycle.serve_viewer_notifications(ED, &feeds, notif_query),
             Err(FeedServiceError::FeedNotReady)
         ));
 

@@ -2,8 +2,9 @@ use super::*;
 
 pub const MAX_GET_POSTS_URIS: usize = 25;
 
-const NOTIFICATIONS_WITH_LIKES_SQL: &str = "
-    WITH notifications AS (
+macro_rules! notifications_reply_cte_sql {
+    () => {
+        "
       SELECT reply.uri AS uri,
              reply.cid AS cid,
              reply.author_did AS author_did,
@@ -32,7 +33,27 @@ const NOTIFICATIONS_WITH_LIKES_SQL: &str = "
           WHERE rb.uri = reply.uri
             AND sb.uri = subject.uri
             AND rb.boundary IN (SELECT value FROM json_each(?2))
-        )
+        )"
+    };
+}
+
+macro_rules! notifications_outer_sql {
+    () => {
+        "
+    )
+    SELECT uri, cid, author_did, reason, reason_subject, record_json, indexed_at, boundaries_json
+    FROM notifications
+    WHERE (?4 IS NULL OR indexed_at < ?4 OR (indexed_at = ?4 AND uri > ?5))
+    ORDER BY indexed_at DESC, uri ASC
+    LIMIT ?6"
+    };
+}
+
+const NOTIFICATIONS_WITH_LIKES_SQL: &str = concat!(
+    "
+    WITH notifications AS (",
+    notifications_reply_cte_sql!(),
+    "
       UNION ALL
       SELECT i.uri AS uri,
              NULL AS cid,
@@ -53,51 +74,16 @@ const NOTIFICATIONS_WITH_LIKES_SQL: &str = "
         AND EXISTS (
           SELECT 1 FROM post_boundary sb
           WHERE sb.uri = subject.uri AND sb.boundary = i.boundary
-        )
-    )
-    SELECT uri, cid, author_did, reason, reason_subject, record_json, indexed_at, boundaries_json
-    FROM notifications
-    WHERE (?4 IS NULL OR indexed_at < ?4 OR (indexed_at = ?4 AND uri > ?5))
-    ORDER BY indexed_at DESC, uri ASC
-    LIMIT ?6";
+        )",
+    notifications_outer_sql!(),
+);
 
-const NOTIFICATIONS_REPLIES_ONLY_SQL: &str = "
-    WITH notifications AS (
-      SELECT reply.uri AS uri,
-             reply.cid AS cid,
-             reply.author_did AS author_did,
-             'reply' AS reason,
-             subject.uri AS reason_subject,
-             reply.record_json AS record_json,
-             reply.indexed_at AS indexed_at,
-             COALESCE(
-               (SELECT json_group_array(rb.boundary)
-                FROM post_boundary rb
-                WHERE rb.uri = reply.uri
-                  AND rb.boundary IN (SELECT value FROM json_each(?2))),
-               '[]'
-             ) AS boundaries_json
-      FROM post subject
-      JOIN post reply ON reply.reply_parent_uri = subject.uri
-      WHERE subject.author_did = ?1
-        AND subject.retained_at > ?3
-        AND reply.reply_parent_uri IS NOT NULL
-        AND reply.author_did != ?1
-        AND reply.retained_at > ?3
-        AND EXISTS (
-          SELECT 1
-          FROM post_boundary rb
-          JOIN post_boundary sb ON sb.boundary = rb.boundary
-          WHERE rb.uri = reply.uri
-            AND sb.uri = subject.uri
-            AND rb.boundary IN (SELECT value FROM json_each(?2))
-        )
-    )
-    SELECT uri, cid, author_did, reason, reason_subject, record_json, indexed_at, boundaries_json
-    FROM notifications
-    WHERE (?4 IS NULL OR indexed_at < ?4 OR (indexed_at = ?4 AND uri > ?5))
-    ORDER BY indexed_at DESC, uri ASC
-    LIMIT ?6";
+const NOTIFICATIONS_REPLIES_ONLY_SQL: &str = concat!(
+    "
+    WITH notifications AS (",
+    notifications_reply_cte_sql!(),
+    notifications_outer_sql!(),
+);
 
 impl EncryptedStore {
     pub fn list_posts_by_boundary(
@@ -2855,8 +2841,10 @@ mod tests {
         let joined_likes = details_likes.join("\n");
         assert!(
             !joined_likes.contains("SCAN post")
+                && !joined_likes.contains("SCAN subject")
                 && !joined_likes.contains("SCAN reply")
-                && !joined_likes.contains("SCAN interaction"),
+                && !joined_likes.contains("SCAN interaction")
+                && !joined_likes.contains("SCAN i "),
             "unexpected full table scan in WITH_LIKES plan:\n{joined_likes}"
         );
         assert!(
@@ -2892,7 +2880,9 @@ mod tests {
             .unwrap();
         let joined_replies = details_replies.join("\n");
         assert!(
-            !joined_replies.contains("SCAN post") && !joined_replies.contains("SCAN reply"),
+            !joined_replies.contains("SCAN post")
+                && !joined_replies.contains("SCAN subject")
+                && !joined_replies.contains("SCAN reply"),
             "unexpected full table scan in REPLIES_ONLY plan:\n{joined_replies}"
         );
         assert!(
@@ -2900,6 +2890,180 @@ mod tests {
                 && joined_replies.contains("post_reply_parent_idx"),
             "missing expected reply indexes in plan:\n{joined_replies}"
         );
+    }
+
+    #[test]
+    fn list_notifications_removes_deleted_like_subject_and_unenrolled_actor() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let spike_post = "at://did:plc:spikespiegel/zone.stratos.feed.post/s1";
+        let faye_like = "at://did:plc:fayevalentine/app.bsky.feed.like/l1";
+        let jet_reply = "at://did:plc:jetblack/zone.stratos.feed.post/r1";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: spike_post.to_owned(),
+                    author_did: "did:plc:spikespiegel".to_owned(),
+                    cid: "bafys1".to_owned(),
+                    sort_at: OLDEST.to_owned(),
+                    indexed_at: OLDEST.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: br#"{"text":"Spike"}"#.to_vec(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: OLDEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: Vec::new(),
+                deletes: Vec::new(),
+                updated_at: MIDDLE.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: vec![ProjectionInteraction {
+                        uri: faye_like.to_owned(),
+                        actor_did: "did:plc:fayevalentine".to_owned(),
+                        kind: InteractionKind::Like,
+                        subject_uri: spike_post.to_owned(),
+                        boundary: bebop.to_owned(),
+                        indexed_at: MIDDLE.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    }],
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:jetblack".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: jet_reply.to_owned(),
+                    author_did: "did:plc:jetblack".to_owned(),
+                    cid: "bafyr1".to_owned(),
+                    sort_at: NEWEST.to_owned(),
+                    indexed_at: NEWEST.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("Jet reply", spike_post, spike_post),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let initial = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                50,
+                READ_AT,
+            )
+            .unwrap();
+        assert_eq!(initial.notifications.len(), 2);
+
+        // Deleting Faye's like removes the like notification immediately.
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 2,
+                upserts: Vec::new(),
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: Vec::new(),
+                    deletes: vec![faye_like.to_owned()],
+                },
+            })
+            .unwrap();
+        let after_like_delete = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                50,
+                READ_AT,
+            )
+            .unwrap();
+        assert_eq!(after_like_delete.notifications.len(), 1);
+        assert_eq!(after_like_delete.notifications[0].uri, jet_reply);
+
+        store
+            .reconcile_actor_enrollment("did:plc:jetblack", NEWEST, None)
+            .unwrap();
+        let after_unenroll = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                50,
+                READ_AT,
+            )
+            .unwrap();
+        assert!(after_unenroll.notifications.is_empty());
+
+        // Deleting Spike's subject post leaves no notifications even if a reply remains.
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 3,
+                upserts: vec![ProjectionPost {
+                    uri: "at://did:plc:fayevalentine/zone.stratos.feed.post/r2".to_owned(),
+                    author_did: "did:plc:fayevalentine".to_owned(),
+                    cid: "bafyr2".to_owned(),
+                    sort_at: NEWEST.to_owned(),
+                    indexed_at: NEWEST.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("Faye reply", spike_post, spike_post),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![bebop.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 2,
+                upserts: Vec::new(),
+                deletes: vec![spike_post.to_owned()],
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        let after_subject_delete = store
+            .list_notifications(
+                "did:plc:spikespiegel",
+                &[bebop.to_owned()],
+                NotificationKinds::RepliesAndLikes,
+                None,
+                50,
+                READ_AT,
+            )
+            .unwrap();
+        assert!(after_subject_delete.notifications.is_empty());
     }
 
     #[test]
