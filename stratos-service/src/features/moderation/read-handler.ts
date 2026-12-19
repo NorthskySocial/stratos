@@ -3,7 +3,6 @@ import {
   parseCid,
   parseLabelSubject,
   RECORD_SUBJECT_TYPE,
-  type ParsedLabelSubject,
 } from '@northskysocial/stratos-core'
 import type { AppContext } from '../../context-types.js'
 import type { XrpcServerInternal } from '../../api/types.js'
@@ -68,11 +67,10 @@ export function registerModerationReadHandlers(
             )
           }
 
-          // RECORD_SUBJECT_TYPE never produces an 'account' subject.
-          const { authorDid, uri } = parsed.value as Extract<
-            ParsedLabelSubject,
-            { kind: 'hosted-record' }
-          >
+          if (parsed.value.kind !== 'hosted-record') {
+            throw new InvalidRequestError('Invalid record URI')
+          }
+          const { authorDid, uri } = parsed.value
           if (!(await ctx.actorStore.exists(authorDid))) {
             throw new InvalidRequestError('Record not found', 'RecordNotFound')
           }

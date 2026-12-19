@@ -20,23 +20,26 @@ pub(super) async fn get_moderation_post_thread(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
     let now = OffsetDateTime::now_utc().unix_timestamp().max(0) as u64;
+    if state.server.config.moderation_service_dids.is_empty() {
+        return xrpc_error(
+            StatusCode::UNAUTHORIZED,
+            "AuthRequired",
+            "authentication failed",
+        );
+    }
     match timeout(
         FEED_REQUEST_TIMEOUT,
         state.verifier.verify_moderation_authorization(
             authorization,
             GET_MODERATION_POST_THREAD_LXM,
+            &state.server.config.moderation_service_dids,
             now,
         ),
     )
     .await
     {
-        Ok(Ok(verified))
-            if state
-                .server
-                .config
-                .moderation_service_dids
-                .contains(&verified.viewer_did) => {}
-        Ok(Ok(_)) | Ok(Err(_)) => {
+        Ok(Ok(_verified)) => {}
+        Ok(Err(_)) => {
             // Uniform 401 so callers cannot distinguish non-allowlisted issuers from wrong lxm.
             return xrpc_error(
                 StatusCode::UNAUTHORIZED,

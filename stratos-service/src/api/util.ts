@@ -117,12 +117,14 @@ function handleRequestError(
  */
 const UNLOGGED_PARAMS: ReadonlySet<string> = new Set(['subjects'])
 
+const REDACTED_PARAM_METHODS: ReadonlySet<string> = new Set([
+  'zone.stratos.moderation.getRecord',
+  'zone.stratos.moderation.getBlob',
+])
+
 function loggableParams(method: string, params: HandlerParams): HandlerParams {
   // Moderation read params identify the account, record, or blob under review.
-  if (
-    method === 'zone.stratos.moderation.getRecord' ||
-    method === 'zone.stratos.moderation.getBlob'
-  ) {
+  if (REDACTED_PARAM_METHODS.has(method)) {
     return {}
   }
   return Object.fromEntries(
