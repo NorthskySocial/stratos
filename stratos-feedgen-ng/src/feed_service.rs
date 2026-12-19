@@ -1053,7 +1053,6 @@ mod tests {
         assert_eq!(top_only["feed"][0]["post"]["uri"], SPIKE_POST);
         assert_eq!(top_only["feed"][0]["post"]["replyCount"], 1);
 
-        // Deleting the reply immediately updates replyCount to 0.
         lifecycle
             .apply_actor_page(ActorPage {
                 authority_did: AUTHORITY.to_owned(),

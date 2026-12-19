@@ -385,7 +385,7 @@ pub enum FeedFilter {
     PostsNoReplies,
 }
 
-/// What one viewer may see of the likes and reposts of one post.
+/// What one viewer may see of the likes, reposts, and replies of one post.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct InteractionSummary {
     pub like_count: u32,

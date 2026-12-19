@@ -757,7 +757,6 @@ mod tests {
         assert_eq!(counts.get(stratos_parent), Some(&1));
         assert_eq!(counts.get(&space_parent), Some(&1));
 
-        // Deleting the reply immediately decrements reply_count.
         store
             .apply_actor_page(ActorPage {
                 authority_did: "did:web:stratos.example.test".to_owned(),
@@ -889,5 +888,154 @@ mod tests {
             store.reply_counts("bebop", &uris, READ_AT),
             Err(StoreError::InvalidProjectionMutation)
         ));
+    }
+
+    #[test]
+    fn taking_down_a_reply_decrements_reply_count_immediately() {
+        let mut store = open_store();
+        let parent_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/root1";
+        let reply_uri = "at://did:plc:fayevalentine/zone.stratos.feed.post/reply1";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: parent_uri.to_owned(),
+                    author_did: "did:plc:spikespiegel".to_owned(),
+                    cid: "bafyparent1".to_owned(),
+                    sort_at: OLDEST.to_owned(),
+                    indexed_at: OLDEST.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: serde_json::to_vec(&serde_json::json!({
+                        "$type": "zone.stratos.feed.post",
+                        "text": "See you space cowboy",
+                        "createdAt": OLDEST
+                    }))
+                    .unwrap(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: OLDEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: reply_uri.to_owned(),
+                    author_did: "did:plc:fayevalentine".to_owned(),
+                    cid: "bafyreply1".to_owned(),
+                    sort_at: MIDDLE.to_owned(),
+                    indexed_at: MIDDLE.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("Bang", parent_uri, parent_uri),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec!["bebop".to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: MIDDLE.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let before = store
+            .reply_counts("bebop", &[parent_uri.to_owned()], READ_AT)
+            .unwrap();
+        assert_eq!(before.get(parent_uri), Some(&1));
+
+        store
+            .apply_label_page(
+                "did:web:stratos.example.test",
+                &crate::moderation_label::LabelPage {
+                    cursor: 1,
+                    labels: vec![crate::moderation_label::ModerationLabel {
+                        seq: 1,
+                        subject: crate::moderation_label::LabelSubject::Record {
+                            uri: reply_uri.to_owned(),
+                            author_did: "did:plc:fayevalentine".to_owned(),
+                        },
+                        neg: false,
+                    }],
+                    skipped_subjects: 0,
+                },
+                NEWEST,
+            )
+            .unwrap();
+
+        let after = store
+            .reply_counts("bebop", &[parent_uri.to_owned()], READ_AT)
+            .unwrap();
+        assert_eq!(after.get(parent_uri), None);
+    }
+
+    #[test]
+    fn reply_counts_excludes_expired_replies_after_retention_cutoff() {
+        let mut store = open_store();
+        let parent_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/root2";
+        let reply_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/reply2";
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![
+                    ProjectionPost {
+                        uri: parent_uri.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyparent2".to_owned(),
+                        sort_at: OLDEST.to_owned(),
+                        indexed_at: OLDEST.to_owned(),
+                        retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        record_json: serde_json::to_vec(&serde_json::json!({
+                            "$type": "zone.stratos.feed.post",
+                            "text": "Bebop root",
+                            "createdAt": OLDEST
+                        }))
+                        .unwrap(),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec!["bebop".to_owned()],
+                    },
+                    ProjectionPost {
+                        uri: reply_uri.to_owned(),
+                        author_did: "did:plc:spikespiegel".to_owned(),
+                        cid: "bafyreply2".to_owned(),
+                        sort_at: MIDDLE.to_owned(),
+                        indexed_at: MIDDLE.to_owned(),
+                        retained_at: "1998-04-03T12:00:00.000Z".to_owned(),
+                        record_json: post_record_with_reply("Ephemeral", parent_uri, parent_uri),
+                        blob_refs_json: b"[]".to_vec(),
+                        boundaries: vec!["bebop".to_owned()],
+                    },
+                ],
+                deletes: Vec::new(),
+                updated_at: MIDDLE.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+
+        let before_expiry = store
+            .reply_counts(
+                "bebop",
+                &[parent_uri.to_owned()],
+                "1998-04-03T11:59:59.000Z",
+            )
+            .unwrap();
+        assert_eq!(before_expiry.get(parent_uri), Some(&1));
+
+        let at_expiry = store
+            .reply_counts(
+                "bebop",
+                &[parent_uri.to_owned()],
+                "1998-04-03T12:00:00.000Z",
+            )
+            .unwrap();
+        assert_eq!(at_expiry.get(parent_uri), None);
     }
 }
