@@ -122,11 +122,11 @@ STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS=false
 ```
 
 `STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS` defaults to `false`. When `false`,
-`zone.stratos.feed.post` records cannot embed `app.bsky.*` records. When set
-to `true`, Community posts may embed canonical public `at://` records (such as
-quotes of public Bluesky posts via `app.bsky.embed.record` or
-`app.bsky.embed.recordWithMedia`). Replies to public posts and public posts
-embedding Stratos records stay unconditionally forbidden.
+`zone.stratos.feed.post` records cannot embed `app.bsky.*` records. When `true`,
+`zone.stratos.feed.post` records may embed canonical public `at://` `app.bsky.*`
+records via `app.bsky.embed.record` or `app.bsky.embed.recordWithMedia`. Replies
+to public posts stay forbidden. Public posts embedding `zone.stratos.*` records
+stay forbidden.
 
 ## Service enrollments
 

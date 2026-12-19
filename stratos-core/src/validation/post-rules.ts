@@ -88,6 +88,30 @@ function lenientUriCollection(uri: string): string | undefined {
   }
 }
 
+function collectEmbeddedRecordUris(embed: unknown): string[] {
+  if (!embed || typeof embed !== 'object') {
+    return []
+  }
+
+  const recordEmbed = embed as {
+    record?: { uri?: unknown; record?: { uri?: unknown } }
+    media?: unknown
+  }
+
+  const uris: string[] = []
+  if (typeof recordEmbed.record?.uri === 'string') {
+    uris.push(recordEmbed.record.uri)
+  }
+  if (typeof recordEmbed.record?.record?.uri === 'string') {
+    uris.push(recordEmbed.record.record.uri)
+  }
+  if (recordEmbed.media && typeof recordEmbed.media === 'object') {
+    uris.push(...collectEmbeddedRecordUris(recordEmbed.media))
+  }
+
+  return uris
+}
+
 /**
  * Validates that an embed doesn't cross namespace boundaries.
  *
@@ -99,34 +123,18 @@ export function assertNoCrossNamespaceEmbed(
   embed: unknown,
   namespace: EmbedNamespace,
 ): void {
-  if (!embed || typeof embed !== 'object') {
+  if (namespace === 'stratos') {
+    assertStratosEmbedAllowed(embed, 'stratos-only')
     return
   }
 
-  const isInvalidUri = namespace === 'stratos' ? isBskyUri : isStratosEmbedUri
-  const errorMessage =
-    namespace === 'stratos'
-      ? 'cannot embed bsky content'
-      : 'cannot embed stratos content'
-
-  // Check direct record embeds and nested recordWithMedia embeds
-  const recordEmbed = embed as {
-    record?: { uri?: string; record?: { uri?: string } }
-    media?: unknown
-  }
-
-  for (const embeddedUri of [
-    recordEmbed.record?.uri,
-    recordEmbed.record?.record?.uri,
-  ]) {
-    if (isInvalidUri(embeddedUri as string)) {
-      throw new StratosValidationError(errorMessage, 'CrossNamespaceEmbed')
+  for (const embeddedUri of collectEmbeddedRecordUris(embed)) {
+    if (isStratosEmbedUri(embeddedUri)) {
+      throw new StratosValidationError(
+        'cannot embed stratos content',
+        'CrossNamespaceEmbed',
+      )
     }
-  }
-
-  // Check record-with-media embeds
-  if (recordEmbed.media && typeof recordEmbed.media === 'object') {
-    assertNoCrossNamespaceEmbed(recordEmbed.media, namespace)
   }
 }
 
@@ -149,40 +157,20 @@ export function assertStratosEmbedAllowed(
   policy: StratosEmbedPolicy,
 ): void {
   if (policy !== 'stratos-only' && policy !== 'allow-public-records') {
-    throw new StratosValidationError(
-      `Unsupported embed policy: ${String(policy)}`,
-      'CrossNamespaceEmbed',
-    )
+    throw new RangeError(`Unsupported embed policy: ${String(policy)}`)
   }
 
-  if (!embed) {
-    return
-  }
-
-  const recordEmbed = embed as {
-    record?: { uri?: unknown; record?: { uri?: unknown } }
-    media?: unknown
-  }
-
-  for (const uri of [
-    recordEmbed.record?.uri,
-    recordEmbed.record?.record?.uri,
-  ]) {
-    if (!isBskyUri(uri as string)) {
+  for (const uri of collectEmbeddedRecordUris(embed)) {
+    if (!isBskyUri(uri)) {
       continue
     }
-    if (
-      policy === 'stratos-only' ||
-      !isCanonicalPublicBskyUri(uri as string)
-    ) {
+    if (policy === 'stratos-only' || !isCanonicalPublicBskyUri(uri)) {
       throw new StratosValidationError(
         'cannot embed bsky content',
         'CrossNamespaceEmbed',
       )
     }
   }
-
-  assertStratosEmbedAllowed(recordEmbed.media, policy)
 }
 
 /**

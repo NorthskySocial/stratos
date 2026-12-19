@@ -239,7 +239,7 @@ const envSchema = z
     // Dev mode (allows Bearer DID auth without DPoP for test scripts)
     STRATOS_DEV_MODE: booleanEnv(false),
 
-    // Public quote embeds (off by default pending Trust & Safety approval)
+    // Permit zone.stratos.feed.post records to embed canonical public at:// app.bsky.* records
     STRATOS_ALLOW_PUBLIC_QUOTE_EMBEDS: booleanEnv(false),
 
     // DPoP configuration

@@ -1,9 +1,6 @@
 import { StratosValidationError } from '../types.js'
 import { BaseValidator, type RepoRecord } from './base.js'
-import {
-  assertStratosEmbedAllowed,
-  isStratosUri,
-} from './post-rules.js'
+import { assertStratosEmbedAllowed, isStratosUri } from './post-rules.js'
 
 interface ReplyRef {
   root?: { uri?: unknown }
@@ -35,7 +32,7 @@ export class PostValidator extends BaseValidator {
     }
 
     if (record.embed) {
-      this.assertNoCrossNamespaceEmbed(record.embed, 'stratos')
+      this.assertNoCrossNamespaceEmbed(record.embed)
     }
   }
 
@@ -85,39 +82,23 @@ export class PostValidator extends BaseValidator {
     }
   }
 
-  /**
-   * Asserts that an embed does not cross namespace boundaries.
-   * @param embed - The embed to validate.
-   * @param namespace - The namespace of the embed (stratos or bsky).
-   * @throws StratosValidationError if the embed is invalid.
-   * @private
-   */
-  private assertNoCrossNamespaceEmbed(embed: unknown, namespace: string): void {
-    if (namespace === 'stratos') {
-      try {
-        assertStratosEmbedAllowed(
-          embed,
-          this.config.allowPublicQuoteEmbeds
-            ? 'allow-public-records'
-            : 'stratos-only',
-        )
-      } catch {
+  private assertNoCrossNamespaceEmbed(embed: unknown): void {
+    try {
+      assertStratosEmbedAllowed(
+        embed,
+        this.config.allowPublicQuoteEmbeds
+          ? 'allow-public-records'
+          : 'stratos-only',
+      )
+    } catch (err) {
+      if (err instanceof StratosValidationError) {
         throw new StratosValidationError(
           'Stratos records cannot embed non-Stratos content',
           'CrossNamespaceEmbed',
+          { cause: err },
         )
       }
-      return
-    }
-
-    if (!embed || typeof embed !== 'object') return
-    const e = embed as { record?: { uri?: string }; images?: unknown[] }
-    const embeddedUri = e.record?.uri
-    if (embeddedUri && namespace === 'bsky' && isStratosUri(embeddedUri)) {
-      throw new StratosValidationError(
-        'Non-Stratos records cannot embed Stratos content',
-        'CrossNamespaceEmbed',
-      )
+      throw err
     }
   }
 }

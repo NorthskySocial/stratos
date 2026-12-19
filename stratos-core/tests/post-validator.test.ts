@@ -168,13 +168,42 @@ describe('PostValidator', () => {
     )
   })
 
+  it('should reject app.bsky.embed.record and recordWithMedia when allowPublicQuoteEmbeds is explicitly false', () => {
+    const strictValidator = new PostValidator({
+      ...config,
+      allowPublicQuoteEmbeds: false,
+    })
+    const boundary = { values: [{ value: 'engineering' }] }
+    const uri = 'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub'
+
+    for (const embed of [
+      { $type: 'app.bsky.embed.record', record: { uri, cid: 'cid1' } },
+      {
+        $type: 'app.bsky.embed.recordWithMedia',
+        record: {
+          $type: 'app.bsky.embed.record',
+          record: { uri, cid: 'cid1' },
+        },
+        media: { $type: 'app.bsky.embed.images', images: [] },
+      },
+    ]) {
+      expect(() => strictValidator.validate({ boundary, embed })).toThrow(
+        expect.objectContaining({
+          code: 'CrossNamespaceEmbed',
+          message: 'Stratos records cannot embed non-Stratos content',
+        }),
+      )
+    }
+  })
+
   describe('with allowPublicQuoteEmbeds enabled', () => {
     const publicValidator = new PostValidator({
       ...config,
       allowPublicQuoteEmbeds: true,
     })
     const boundary = { values: [{ value: 'engineering' }] }
-    const canonicalBskyUri = 'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub'
+    const canonicalBskyUri =
+      'at://did:plc:spikespiegel/app.bsky.feed.post/3kpub'
 
     it('accepts app.bsky.embed.record and recordWithMedia referencing canonical public posts', () => {
       expect(() =>
