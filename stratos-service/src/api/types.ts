@@ -50,6 +50,7 @@ export interface HandlerContext {
 export interface HandlerResponse {
   encoding: string
   body: unknown
+  headers?: Record<string, string>
 }
 
 export type HandlerFn = (ctx: HandlerContext) => Promise<HandlerResponse>

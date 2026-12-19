@@ -325,6 +325,31 @@ sets it. `active: true` clears it. The two holds do not lift each other.
 Consumers read account labels through `queryLabels`. A consumer that keeps
 copies of a member's records must drop them itself.
 
+### Reading reported records and blobs
+
+Allowlisted moderation services inspect `stratos`-custody records and blobs
+through `zone.stratos.moderation.getRecord` and `zone.stratos.moderation.getBlob`
+on `stratos-service`:
+
+- Both endpoints require a service-auth JWT from a DID listed in
+  `STRATOS_MODERATION_SERVICE_DIDS` with `lxm` bound strictly to the called
+  method. When `STRATOS_MODERATION_SERVICE_DIDS` is empty, both fail closed
+  with `401`.
+- `zone.stratos.moderation.getRecord` reads `stratos`-custody records
+  (`at://{did}/{collection}/{rkey}`), including records hidden by `!takedown`
+  and records of taken-down accounts (`takenDown: true` and optional
+  `takedownRef`). It returns `400 UnsupportedCustody` for `at:space/` URIs,
+  which are served live from `stratos-feedgen-ng`.
+- `zone.stratos.moderation.getBlob` reads `stratos`-custody blobs by
+  `(post.author.did, blob.cid)` even after record or account takedown, bypassing
+  normal boundary checks for allowlisted moderation services.
+- Both responses set `Cache-Control: private, no-store` and
+  `Vary: Authorization`; `getBlob` also sets `X-Content-Type-Options: nosniff`.
+- Abuse reports go directly from client apps to ROOST Coop outside Stratos.
+  Because `com.atproto.moderation.createReport` uses `at-uri` format (which
+  rejects `at:space/` URIs), app and Coop report intake must accept `at:space/`
+  URIs as plain strings.
+
 ### Takedown and the sync streams
 
 A takedown changes what `zone.stratos.sync.subscribeRecords` and
@@ -378,6 +403,10 @@ stores. The entry has these fields:
 - `neg`: `true` for a negation, `false` for a takedown.
 - `subjectKind`: `record` or `account`.
 - `callerDid`: the moderation service that sent the label.
+
+`zone.stratos.moderation.getRecord` and `zone.stratos.moderation.getBlob` redact
+all query parameters (`uri`, `did`, `cid`) from request logs and never log record
+contents or takedown references.
 
 The subject DID, the record URI, a CID and the `ref` stay out of the logs of
 `createLabel` and `queryLabels`. This applies to accepted and refused requests.

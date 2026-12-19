@@ -117,7 +117,16 @@ function handleRequestError(
  */
 const UNLOGGED_PARAMS: ReadonlySet<string> = new Set(['subjects'])
 
-function loggableParams(params: HandlerParams): HandlerParams {
+const REDACTED_PARAM_METHODS: ReadonlySet<string> = new Set([
+  'zone.stratos.moderation.getRecord',
+  'zone.stratos.moderation.getBlob',
+])
+
+function loggableParams(method: string, params: HandlerParams): HandlerParams {
+  // Moderation read params identify the account, record, or blob under review.
+  if (REDACTED_PARAM_METHODS.has(method)) {
+    return {}
+  }
   return Object.fromEntries(
     Object.entries(params).filter(([name]) => !UNLOGGED_PARAMS.has(name)),
   )
@@ -139,7 +148,7 @@ function logRequestStart(
   },
 ): void {
   ctx.logger?.debug(
-    { ...logInfo, params: loggableParams(logInfo.params) },
+    { ...logInfo, params: loggableParams(logInfo.method, logInfo.params) },
     'handling request',
   )
 }
@@ -251,4 +260,26 @@ export function createXrpcHandler<
       })
     }
   }
+}
+
+/**
+ * Collects the contents of an async iterable into a single Uint8Array.
+ * @param stream - The async iterable to collect.
+ * @returns A promise that resolves to a Uint8Array containing the combined contents of the stream.
+ */
+export async function collectStream(
+  stream: AsyncIterable<Uint8Array>,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = []
+  for await (const chunk of stream) {
+    chunks.push(chunk)
+  }
+  const totalLength = chunks.reduce((acc, chunk) => acc + chunk.length, 0)
+  const result = new Uint8Array(totalLength)
+  let offset = 0
+  for (const chunk of chunks) {
+    result.set(chunk, offset)
+    offset += chunk.length
+  }
+  return result
 }

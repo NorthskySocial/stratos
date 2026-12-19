@@ -3,11 +3,39 @@ use super::*;
 const MAX_URI_PARAM_BYTES: usize = 2_048;
 
 #[derive(Deserialize)]
-struct GetPostThreadParameters {
+struct ThreadParameters {
     uri: String,
     depth: Option<u16>,
     #[serde(rename = "parentHeight")]
     parent_height: Option<u16>,
+}
+
+/// The validated query of a thread read, for the viewer and the moderation endpoint alike.
+pub(super) struct ThreadRequest {
+    pub(super) uri: String,
+    pub(super) depth: u16,
+    pub(super) parent_height: u16,
+}
+
+pub(super) fn parse_thread_request(raw_query: Option<String>) -> Option<ThreadRequest> {
+    let raw_query = raw_query.filter(|raw_query| raw_query.len() <= MAX_GET_FEED_QUERY_BYTES)?;
+    let parameters = serde_urlencoded::from_str::<ThreadParameters>(&raw_query).ok()?;
+    let depth = parameters
+        .depth
+        .unwrap_or(crate::store::DEFAULT_THREAD_DEPTH);
+    let parent_height = parameters
+        .parent_height
+        .unwrap_or(crate::store::DEFAULT_PARENT_HEIGHT);
+    let valid = !parameters.uri.is_empty()
+        && parameters.uri.len() <= MAX_URI_PARAM_BYTES
+        && crate::identifier::RecordUri::parse(&parameters.uri).is_ok()
+        && depth <= crate::store::MAX_THREAD_DEPTH
+        && parent_height <= crate::store::MAX_PARENT_HEIGHT;
+    valid.then_some(ThreadRequest {
+        uri: parameters.uri,
+        depth,
+        parent_height,
+    })
 }
 
 pub(super) async fn get_post_thread(
@@ -19,41 +47,21 @@ pub(super) async fn get_post_thread(
         Ok(call) => call,
         Err(response) => return *response,
     };
-    let Some(parameters) = raw_query
-        .filter(|raw_query| raw_query.len() <= MAX_GET_FEED_QUERY_BYTES)
-        .and_then(|raw_query| {
-            serde_urlencoded::from_str::<GetPostThreadParameters>(&raw_query).ok()
-        })
-    else {
+    let Some(request) = parse_thread_request(raw_query) else {
         return invalid_request("thread request parameters are invalid");
     };
-    let depth = parameters
-        .depth
-        .unwrap_or(crate::store::DEFAULT_THREAD_DEPTH);
-    let parent_height = parameters
-        .parent_height
-        .unwrap_or(crate::store::DEFAULT_PARENT_HEIGHT);
-    if parameters.uri.is_empty()
-        || parameters.uri.len() > MAX_URI_PARAM_BYTES
-        || crate::identifier::RecordUri::parse(&parameters.uri).is_err()
-        || depth > crate::store::MAX_THREAD_DEPTH
-        || parent_height > crate::store::MAX_PARENT_HEIGHT
-    {
-        return invalid_request("thread request parameters are invalid");
-    }
-    let uri = parameters.uri;
-    serve_viewer_read(&state, call, move |read| {
-        read.lifecycle
+    serve_viewer_read(&state, call, move |lifecycle, server, call| {
+        lifecycle
             .serve_viewer_thread(
-                &read.viewer_did,
-                &read.server.feeds,
+                &call.viewer_did,
+                &server.feeds,
                 crate::feed_service::ThreadQuery {
-                    uri: &uri,
-                    depth,
-                    parent_height,
-                    now: read.now,
-                    as_of: &read.as_of,
-                    blob_base_url: &read.server.config.public_url,
+                    uri: &request.uri,
+                    depth: request.depth,
+                    parent_height: request.parent_height,
+                    now: call.now,
+                    as_of: &current_timestamp(),
+                    blob_base_url: &server.config.public_url,
                 },
             )
             .map(|(body, _)| body)

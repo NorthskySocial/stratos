@@ -138,15 +138,48 @@ where
         .await
     }
 
+    pub async fn verify_moderation_authorization(
+        &self,
+        authorization: Option<&str>,
+        expected_lxm: &str,
+        allowed_issuers: &std::collections::BTreeSet<String>,
+        now: u64,
+    ) -> Result<VerifiedFeedRequest, AuthError> {
+        if allowed_issuers.is_empty() {
+            return Err(AuthError::InvalidToken);
+        }
+        self.verify_with_checks(
+            authorization,
+            now,
+            |lxm| lxm == Some(expected_lxm),
+            |issuer| allowed_issuers.contains(issuer),
+        )
+        .await
+    }
+
     async fn verify_with_lxm_check(
         &self,
         authorization: Option<&str>,
         now: u64,
         lxm_allowed: impl FnOnce(Option<&str>) -> bool,
     ) -> Result<VerifiedFeedRequest, AuthError> {
+        self.verify_with_checks(authorization, now, lxm_allowed, |_| true)
+            .await
+    }
+
+    async fn verify_with_checks(
+        &self,
+        authorization: Option<&str>,
+        now: u64,
+        lxm_allowed: impl FnOnce(Option<&str>) -> bool,
+        issuer_allowed: impl FnOnce(&str) -> bool,
+    ) -> Result<VerifiedFeedRequest, AuthError> {
         let token = extract_bearer_token(authorization)?;
         let parsed = ParsedJwt::parse(token)?;
         parsed.validate_claims(&self.feedgen_did, now, lxm_allowed)?;
+        if !issuer_allowed(&parsed.claims.issuer) {
+            return Err(AuthError::InvalidToken);
+        }
         let key = self.resolve_key(&parsed.claims.issuer, false).await?;
         if !verifies_jwt_signature(&key, &parsed) {
             let refreshed_key = self.resolve_key(&parsed.claims.issuer, true).await?;
@@ -664,6 +697,91 @@ mod tests {
             .unwrap();
         assert_eq!(verified.viewer_did, USER_DID);
         assert_eq!(verified.lxm, "zone.stratos.feedgen.getPosts");
+        assert_eq!(verifier.resolver.calls.lock().unwrap().as_slice(), [false]);
+    }
+
+    #[tokio::test]
+    async fn verify_moderation_authorization_isolates_moderation_lxm_from_allowed_lxms() {
+        let key = p256_key();
+        let did_key = p256_did_key(&key);
+        let verifier = verifier(did_key.clone(), did_key);
+        let mod_lxm = "zone.stratos.feedgen.getModerationPostThread";
+
+        let wrong_lxm = p256_token(&key, FEEDGEN_DID, Some(GET_FEED), NOW + 60, None);
+        let allowed = std::collections::BTreeSet::from([USER_DID.to_owned()]);
+        let empty = std::collections::BTreeSet::new();
+        let other = std::collections::BTreeSet::from(["did:web:other.example.test".to_owned()]);
+
+        assert_eq!(
+            verifier
+                .verify_moderation_authorization(
+                    Some(&format!("Bearer {wrong_lxm}")),
+                    mod_lxm,
+                    &allowed,
+                    NOW
+                )
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert!(verifier.resolver.calls.lock().unwrap().is_empty());
+
+        let mod_token = p256_token(&key, FEEDGEN_DID, Some(mod_lxm), NOW + 60, None);
+        // Empty allowlist and non-allowlisted issuers fail before outbound DID resolution.
+        assert_eq!(
+            verifier
+                .verify_moderation_authorization(
+                    Some(&format!("Bearer {mod_token}")),
+                    mod_lxm,
+                    &empty,
+                    NOW
+                )
+                .await
+                .unwrap_err(),
+            AuthError::InvalidToken
+        );
+        assert_eq!(
+            verifier
+                .verify_moderation_authorization(
+                    Some(&format!("Bearer {mod_token}")),
+                    mod_lxm,
+                    &other,
+                    NOW
+                )
+                .await
+                .unwrap_err(),
+            AuthError::InvalidToken
+        );
+        assert!(verifier.resolver.calls.lock().unwrap().is_empty());
+
+        // A moderation token must be rejected by viewer endpoints.
+        assert_eq!(
+            verifier
+                .verify_authorization(Some(&format!("Bearer {mod_token}")), NOW)
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert_eq!(
+            verifier
+                .verify_method_authorization(Some(&format!("Bearer {mod_token}")), GET_FEED, NOW)
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert!(verifier.resolver.calls.lock().unwrap().is_empty());
+
+        let verified = verifier
+            .verify_moderation_authorization(
+                Some(&format!("Bearer {mod_token}")),
+                mod_lxm,
+                &allowed,
+                NOW,
+            )
+            .await
+            .unwrap();
+        assert_eq!(verified.viewer_did, USER_DID);
+        assert_eq!(verified.lxm, mod_lxm);
         assert_eq!(verifier.resolver.calls.lock().unwrap().as_slice(), [false]);
     }
 }

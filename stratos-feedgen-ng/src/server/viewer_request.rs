@@ -6,16 +6,7 @@ pub(super) struct VerifiedCall {
     pub(super) now: u64,
 }
 
-/// What a blocking read may use. It owns everything it needs so it can leave the async task.
-pub(super) struct ViewerRead {
-    pub(super) lifecycle: Arc<ControlLifecycle>,
-    pub(super) server: Arc<ServerState>,
-    pub(super) viewer_did: String,
-    pub(super) now: u64,
-    pub(super) as_of: String,
-}
-
-fn feed_unavailable() -> Response {
+pub(super) fn feed_unavailable() -> Response {
     xrpc_error(
         StatusCode::SERVICE_UNAVAILABLE,
         "FeedNotReady",
@@ -57,33 +48,33 @@ pub(super) async fn verify_viewer(
     }
 }
 
-/// Runs `read` on the blocking pool once the viewer holds a request permit and a current authorization.
-pub(super) async fn serve_viewer_read<Read>(
-    state: &Arc<FeedServerState>,
-    call: VerifiedCall,
+/// Takes a request permit, or answers that the feed is unavailable.
+pub(super) fn admit_request(
+    state: &FeedServerState,
+) -> Result<tokio::sync::OwnedSemaphorePermit, Box<Response>> {
+    Arc::clone(&state.request_permits)
+        .try_acquire_owned()
+        .map_err(|_| Box::new(feed_unavailable()))
+}
+
+/// Runs `read` on the blocking pool under `permit`. A read that outlives the request timeout closes feed reads.
+pub(super) async fn run_blocking_read<Read>(
+    state: &FeedServerState,
+    permit: tokio::sync::OwnedSemaphorePermit,
     read: Read,
 ) -> Response
 where
-    Read: FnOnce(ViewerRead) -> Result<Vec<u8>, FeedServiceError> + Send + 'static,
+    Read: FnOnce(&ControlLifecycle, &ServerState) -> Result<Vec<u8>, FeedServiceError>
+        + Send
+        + 'static,
 {
-    let Ok(permit) = Arc::clone(&state.request_permits).try_acquire_owned() else {
-        return feed_unavailable();
-    };
-    if let Err(error) = ensure_viewer_authorization(state, &call.viewer_did, call.now).await {
-        return feed_error(error);
-    }
-    let context = ViewerRead {
-        lifecycle: Arc::clone(&state.lifecycle),
-        server: Arc::clone(&state.server),
-        viewer_did: call.viewer_did,
-        now: call.now,
-        as_of: current_timestamp(),
-    };
+    let lifecycle = Arc::clone(&state.lifecycle);
+    let server = Arc::clone(&state.server);
     let response = timeout(
         FEED_REQUEST_TIMEOUT,
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            read(context)
+            read(&lifecycle, &server)
         }),
     )
     .await;
@@ -97,4 +88,28 @@ where
             feed_unavailable()
         }
     }
+}
+
+/// Runs `read` for a verified viewer once they hold a request permit and a current authorization.
+pub(super) async fn serve_viewer_read<Read>(
+    state: &FeedServerState,
+    call: VerifiedCall,
+    read: Read,
+) -> Response
+where
+    Read: FnOnce(&ControlLifecycle, &ServerState, VerifiedCall) -> Result<Vec<u8>, FeedServiceError>
+        + Send
+        + 'static,
+{
+    let permit = match admit_request(state) {
+        Ok(permit) => permit,
+        Err(response) => return *response,
+    };
+    if let Err(error) = ensure_viewer_authorization(state, &call.viewer_did, call.now).await {
+        return feed_error(error);
+    }
+    run_blocking_read(state, permit, move |lifecycle, server| {
+        read(lifecycle, server, call)
+    })
+    .await
 }
