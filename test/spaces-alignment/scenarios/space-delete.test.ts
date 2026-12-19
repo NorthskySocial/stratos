@@ -91,28 +91,6 @@ it('adds the candidate webapp with private OAuth routing', async () => {
       {
         service: 'space-delete-webapp',
         environment: [],
-        buildArguments: [
-          {
-            name: 'VITE_STRATOS_SERVICE_DID',
-            source: { kind: 'web-did', host: 'stratos-e2e' },
-          },
-          {
-            name: 'VITE_STRATOS_URL',
-            source: { kind: 'host-url', host: 'stratos-e2e' },
-          },
-          {
-            name: 'VITE_ATPROTO_HANDLE_RESOLVER',
-            source: { kind: 'host-url', host: 'pds-space1' },
-          },
-          {
-            name: 'VITE_PLC_DIRECTORY',
-            source: { kind: 'host-url', host: 'plc' },
-          },
-          {
-            name: 'VITE_FEEDGEN_DID',
-            source: { kind: 'web-did', host: 'feedgen-e2e' },
-          },
-        ],
       },
     ],
     routes: [
@@ -138,6 +116,11 @@ it('adds the candidate webapp with private OAuth routing', async () => {
   for (const expected of [
     'context: ../stratos',
     'dockerfile: webapp/Dockerfile',
+    'VITE_STRATOS_SERVICE_DID: did:web:stratos-e2e.atmosbox.test',
+    'VITE_STRATOS_URL: https://stratos-e2e.atmosbox.internal',
+    'VITE_ATPROTO_HANDLE_RESOLVER: https://pds1.atmosbox.test',
+    'VITE_PLC_DIRECTORY: https://plc.atmosbox.test',
+    'VITE_FEEDGEN_DID: did:web:feedgen-e2e.atmosbox.test',
     'VITE_FEEDGEN_FEED: general',
     'VITE_WEBAPP_URL: https://webapp-e2e.atmosbox.internal',
     'read_only: true',
@@ -145,26 +128,19 @@ it('adds the candidate webapp with private OAuth routing', async () => {
   ])
     expect(compose).toContain(expected)
   expect(runCommand.mock.calls.map(([program]) => program)).toEqual([
-    'deno',
-    'deno',
+    'aiab',
+    'aiab',
     'docker',
     'docker',
-    'deno',
+    'aiab',
     'docker',
   ])
   expect(runCommand.mock.calls[0]?.[1]).toEqual([
-    'task',
-    'sandbox',
     'apply',
     '--app',
     'space-delete-webapp',
   ])
-  expect(runCommand.mock.calls[1]?.[1]).toEqual([
-    'task',
-    'sandbox',
-    'up',
-    '--build',
-  ])
+  expect(runCommand.mock.calls[1]?.[1]).toEqual(['up', '--build'])
   expect(runCommand.mock.calls[2]?.[1]).toEqual([
     'compose',
     '--project-name',
@@ -182,9 +158,9 @@ it('adds the candidate webapp with private OAuth routing', async () => {
     '--project-directory',
     sandboxDirectory,
     'restart',
-    'pds-space1',
+    'pds1',
   ])
-  expect(runCommand.mock.calls[4]?.[1]).toEqual(['task', 'sandbox', 'up'])
+  expect(runCommand.mock.calls[4]?.[1]).toEqual(['up'])
   expect(runCommand.mock.calls[5]?.[1]).toEqual(
     expect.arrayContaining([
       'compose',

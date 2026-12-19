@@ -115,6 +115,21 @@ jobs:
           deno check *.ts lib/*.ts
           deno test --allow-read --allow-env lib
 
+      - name: Setup Atmosphere in a Box (aiab v1.0.0)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/aiab-extract"
+          curl -fsSL -o "$RUNNER_TEMP/aiab.tar.gz" \
+            https://github.com/Ashex/atmosphereinabox/releases/download/v1.0.0/aiab_v1.0.0_linux_amd64.tar.gz
+          echo "505426b90da90d1d09c6752d86afd2cd545f033000069052d04a4ace98f644a6  $RUNNER_TEMP/aiab.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/aiab.tar.gz" -C "$RUNNER_TEMP/aiab-extract"
+          aiab_bin="$(find "$RUNNER_TEMP/aiab-extract" -type f -name aiab -print -quit)"
+          test -n "$aiab_bin"
+          install -m 0755 "$aiab_bin" "$RUNNER_TEMP/bin/aiab"
+          rm -rf "$RUNNER_TEMP/aiab-extract" "$RUNNER_TEMP/aiab.tar.gz"
+          "$RUNNER_TEMP/bin/aiab" --version
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       - name: Run the ordinary-custody suite
         run: |
           pnpm exec tsx test/spaces-alignment/run-sandbox.ts \

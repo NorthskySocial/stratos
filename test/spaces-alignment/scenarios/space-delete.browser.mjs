@@ -260,9 +260,9 @@ async function requestJson(url, options) {
 }
 
 async function createSecondAccount(domain, password) {
-  const pds = `https://pds-space1.${domain}`
+  const pds = `https://pds1.${domain}`
   const adminPassword = (
-    await readFile('/run/sandbox-secrets/pds-admin-password', 'utf8')
+    await readFile('/sandbox-state/pds-admin-password', 'utf8')
   ).trim()
   const basic = Buffer.from(`admin:${adminPassword}`).toString('base64')
   const invite = await requestJson(
@@ -276,14 +276,14 @@ async function createSecondAccount(domain, password) {
       body: JSON.stringify({ useCount: 1 }),
     },
   )
-  const username = `asuka.pds-space1.${domain}`
+  const username = `asuka.pds1.${domain}`
   const session = await requestJson(
     `${pds}/xrpc/com.atproto.server.createAccount`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        email: `asuka@pds-space1.${domain}`,
+        email: `asuka@pds1.${domain}`,
         handle: username,
         password,
         inviteCode: invite.code,
@@ -293,19 +293,20 @@ async function createSecondAccount(domain, password) {
   return { username, password, did: session.did, session, pds }
 }
 
-async function assertStratosDelete(browser, domain, appUrl) {
-  const state = JSON.parse(
-    await readFile('/sandbox-state/accounts.json', 'utf8'),
+async function assertStratosDelete(browser, domain, appUrl, password) {
+  const username = `user1.pds-ordinary-e2e.${domain}`
+  const account = await requestJson(
+    `https://pds-ordinary-e2e.${domain}/xrpc/com.atproto.server.createSession`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: username, password }),
+    },
   )
-  const username = `user1.pds1.${domain}`
-  const account = state.accounts?.[username]
-  assert.ok(
-    account?.password && account?.did,
-    'Stratos custody actor was not seeded',
-  )
+  assert.ok(account?.did, 'Stratos custody actor was not provisioned')
   const page = await browser.newPage()
   const responses = collectFeedResponses(page)
-  await signIn(page, { username, password: account.password }, appUrl)
+  await signIn(page, { username, password }, appUrl)
   let record
   const deadline = Date.now() + 120_000
   while (Date.now() < deadline) {
@@ -374,9 +375,9 @@ async function main() {
   const password = (
     await readFile('/run/sandbox-secrets/browser-password', 'utf8')
   ).trim()
-  const pds = `https://pds-space1.${domain}`
+  const pds = `https://pds1.${domain}`
   const account = {
-    username: `motoko.pds-space1.${domain}`,
+    username: `motoko.pds1.${domain}`,
     password,
   }
   const session = await requestJson(
@@ -410,7 +411,7 @@ async function main() {
     await waitForFeed(page, feedResponses, target, targetText)
     await waitForFeed(page, feedResponses, retained, retainedText)
 
-    await assertStratosDelete(browser, domain, appUrl)
+    await assertStratosDelete(browser, domain, appUrl, password)
 
     const targetParts = recordUriParts(target)
     const deleteTarget = {

@@ -352,34 +352,34 @@ async function requestJson(url, options, context) {
   return await response.json()
 }
 
-async function provisionAccount(
-  domain,
-  name = process.env.FEEDGEN_E2E_PDS_ACCOUNT || 'motoko',
-) {
-  const pdsUrl = `https://pds-space1.${domain}`
-  assert.match(name, /^(motoko|batou)$/)
-  const username = `${name}.pds-space1.${domain}`
+async function provisionPdsAccount({
+  pdsUrl,
+  email,
+  username,
+  adminSecretPath,
+  label,
+}) {
   const password = (
     await readFile('/run/sandbox-secrets/browser-password', 'utf8')
   ).trim()
-  const adminPassword = (
-    await readFile('/sandbox-state/pds-admin-password', 'utf8')
-  ).trim()
-  const sessionBody = { identifier: username, password }
+  const adminPassword = (await readFile(adminSecretPath, 'utf8')).trim()
   const session = await fetch(
     `${pdsUrl}/xrpc/com.atproto.server.createSession`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(sessionBody),
+      body: JSON.stringify({ identifier: username, password }),
     },
   )
   if (session.ok) {
-    pdsSessions.set(username, await session.json())
-    return { username, password }
+    const existing = await session.json()
+    pdsSessions.set(username, existing)
+    return { username, password, did: existing.did }
   }
   if (session.status !== 400 && session.status !== 401) {
-    throw new Error(`PDS account lookup failed with HTTP ${session.status}`)
+    throw new Error(
+      `${label} account lookup failed with HTTP ${session.status}`,
+    )
   }
   const basic = Buffer.from(`admin:${adminPassword}`).toString('base64')
   const invitation = await requestJson(
@@ -392,12 +392,12 @@ async function provisionAccount(
       },
       body: JSON.stringify({ useCount: 1 }),
     },
-    'PDS invite creation',
+    `${label} invite creation`,
   )
   assert.equal(
     typeof invitation.code,
     'string',
-    'PDS invite response has no code',
+    `${label} invite response has no code`,
   )
   const created = await requestJson(
     `${pdsUrl}/xrpc/com.atproto.server.createAccount`,
@@ -405,15 +405,30 @@ async function provisionAccount(
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        email: `${name}@pds-space1.${domain}`,
+        email,
         handle: username,
         password,
         inviteCode: invitation.code,
       }),
     },
-    'PDS account creation',
+    `${label} account creation`,
   )
   pdsSessions.set(username, created)
+  return { username, password, did: created.did }
+}
+
+async function provisionAccount(
+  domain,
+  name = process.env.FEEDGEN_E2E_PDS_ACCOUNT || 'motoko',
+) {
+  assert.match(name, /^(motoko|batou)$/)
+  const { username, password } = await provisionPdsAccount({
+    pdsUrl: `https://pds1.${domain}`,
+    email: `${name}@pds1.${domain}`,
+    username: `${name}.pds1.${domain}`,
+    adminSecretPath: '/sandbox-state/pds-admin-password',
+    label: 'PDS',
+  })
   return { username, password }
 }
 
@@ -426,20 +441,37 @@ async function seededBrowserAccount(username) {
   return { username, password: account.password, did: account.did }
 }
 
+async function provisionOrdinaryAccount(domain, username) {
+  const name = username.split('.', 1)[0]
+  return await provisionPdsAccount({
+    pdsUrl: `https://pds-ordinary-e2e.${domain}`,
+    email: `${name}@pds-ordinary-e2e.${domain}`,
+    username,
+    adminSecretPath: '/run/sandbox-secrets/ordinary-admin-password',
+    label: 'Ordinary PDS',
+  })
+}
+
 async function ordinaryAccount(domain) {
-  return await seededBrowserAccount(`user1.pds1.${domain}`)
+  return await provisionOrdinaryAccount(
+    domain,
+    `user1.pds-ordinary-e2e.${domain}`,
+  )
 }
 
 async function unjoinedOrdinaryAccount(domain) {
-  return await seededBrowserAccount(`user2.pds1.${domain}`)
+  return await provisionOrdinaryAccount(
+    domain,
+    `user2.pds-ordinary-e2e.${domain}`,
+  )
 }
 
 const pdsSessions = new Map()
 
 function accountPdsUrl(domain, account) {
-  const host = account.username.includes(`.pds1.${domain}`)
-    ? `pds1.${domain}`
-    : `pds-space1.${domain}`
+  const host = account.username.includes(`.pds-ordinary-e2e.${domain}`)
+    ? `pds-ordinary-e2e.${domain}`
+    : `pds1.${domain}`
   return `https://${host}`
 }
 
@@ -514,13 +546,13 @@ async function assertPdsGrantedSpaceScope(domain, authorityDid, account) {
   assert.equal(enrollment.custody, 'pds', 'PDS did not grant the space scope')
   assert.equal(
     new URL(enrollment.repoHost).origin,
-    `https://pds-space1.${domain}`,
+    `https://pds1.${domain}`,
     'PDS grant did not select the space repo host',
   )
 }
 
 async function writeSpaceBlobFixture(domain, account, authorityDid, roomId) {
-  const pdsUrl = `https://pds-space1.${domain}`
+  const pdsUrl = `https://pds1.${domain}`
   const session = await pdsSession(domain, account)
   const payload = Buffer.from(`Private space blob ${randomUUID()}`)
   const upload = await requestJson(
@@ -1122,7 +1154,7 @@ async function runNovemberPositive() {
 
 async function runNovemberUpstreamMint() {
   const domain = required('SANDBOX_DOMAIN')
-  const origin = `https://pds-space1.${domain}`
+  const origin = `https://pds1.${domain}`
   await requestJson(
     `${origin}/xrpc/_health`,
     { signal: AbortSignal.timeout(10_000) },
@@ -1500,7 +1532,7 @@ async function runNovemberOwnInspector() {
   const browser = await chromium.launch({ headless: true })
   try {
     // The webapp resolver reaches the alpha handle through the sandbox inventory.
-    const account = await seededBrowserAccount(`user1.pds-space1.${domain}`)
+    const account = await seededBrowserAccount(`user1.pds1.${domain}`)
     const seed = await seedInspectorPost(browser, domain, account)
     reach('inspector-owner-fixture-written')
     const context = await browser.newContext({ serviceWorkers: 'block' })

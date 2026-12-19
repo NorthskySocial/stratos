@@ -28,28 +28,6 @@ const definition = {
     {
       service,
       environment: [],
-      buildArguments: [
-        {
-          name: 'VITE_STRATOS_SERVICE_DID',
-          source: { kind: 'web-did', host: 'stratos-e2e' },
-        },
-        {
-          name: 'VITE_STRATOS_URL',
-          source: { kind: 'host-url', host: 'stratos-e2e' },
-        },
-        {
-          name: 'VITE_ATPROTO_HANDLE_RESOLVER',
-          source: { kind: 'host-url', host: 'pds-space1' },
-        },
-        {
-          name: 'VITE_PLC_DIRECTORY',
-          source: { kind: 'host-url', host: 'plc' },
-        },
-        {
-          name: 'VITE_FEEDGEN_DID',
-          source: { kind: 'web-did', host: 'feedgen-e2e' },
-        },
-      ],
     },
   ],
   routes: [
@@ -70,6 +48,11 @@ const compose = `services:
       context: ../stratos
       dockerfile: webapp/Dockerfile
       args:
+        VITE_STRATOS_SERVICE_DID: did:web:stratos-e2e.atmosbox.test
+        VITE_STRATOS_URL: https://stratos-e2e.atmosbox.internal
+        VITE_ATPROTO_HANDLE_RESOLVER: https://pds1.atmosbox.test
+        VITE_PLC_DIRECTORY: https://plc.atmosbox.test
+        VITE_FEEDGEN_DID: did:web:feedgen-e2e.atmosbox.test
         VITE_FEEDGEN_FEED: general
         VITE_WEBAPP_URL: https://webapp-e2e.atmosbox.internal
     read_only: true
@@ -134,13 +117,13 @@ export const suite: ScenarioSuite = {
       `${JSON.stringify(definition, null, 2)}\n`,
     )
     await context.runCommand(
-      'deno',
-      ['task', 'sandbox', 'apply', '--app', appId],
+      'aiab',
+      ['apply', '--app', appId],
       context.sandboxDirectory,
     )
     await context.runCommand(
-      'deno',
-      ['task', 'sandbox', 'up', '--build'],
+      'aiab',
+      ['up', '--build'],
       context.sandboxDirectory,
     )
     const composeArgs = [
@@ -157,14 +140,10 @@ export const suite: ScenarioSuite = {
     )
     await context.runCommand(
       'docker',
-      [...composeArgs, 'restart', 'pds-space1'],
+      [...composeArgs, 'restart', 'pds1'],
       context.sandboxDirectory,
     )
-    await context.runCommand(
-      'deno',
-      ['task', 'sandbox', 'up'],
-      context.sandboxDirectory,
-    )
+    await context.runCommand('aiab', ['up'], context.sandboxDirectory)
 
     const control = join(context.sandboxDirectory, 'state/feed-errors-control')
     await mkdir(control)
@@ -210,11 +189,7 @@ export const suite: ScenarioSuite = {
         [...composeArgs, 'start', 'feedgen-e2e-rust'],
         context.sandboxDirectory,
       )
-      await context.runCommand(
-        'deno',
-        ['task', 'sandbox', 'up'],
-        context.sandboxDirectory,
-      )
+      await context.runCommand('aiab', ['up'], context.sandboxDirectory)
       await writeFile(join(control, 'restored'), '')
       await signal(control, 'revoke-did', browser)
       const did = (await readFile(join(control, 'revoke-did'), 'utf8')).trim()
@@ -240,7 +215,7 @@ export const suite: ScenarioSuite = {
           ...composeArgs,
           'exec',
           '-T',
-          'pds-space1',
+          'pds1',
           'node',
           '-e',
           revoke,
