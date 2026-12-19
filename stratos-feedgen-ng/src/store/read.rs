@@ -90,8 +90,8 @@ impl EncryptedStore {
                         like_count: row.get(1)?,
                         repost_count: row.get(2)?,
                         reply_count: 0,
-                        viewer_like: row.get(3)?,
-                        viewer_repost: row.get(4)?,
+                        viewer_like: ViewerRecord::in_boundary(row.get(3)?, boundary),
+                        viewer_repost: ViewerRecord::in_boundary(row.get(4)?, boundary),
                     },
                 ))
             })
@@ -188,6 +188,9 @@ impl EncryptedStore {
         Ok(ordered)
     }
 
+    /// Like `interaction_summaries`, across several boundaries. A row counts
+    /// only in a boundary that still holds its subject, so a claim made in
+    /// another boundary, or left behind when the subject leaves one, does not.
     pub fn interaction_summaries_for_boundaries(
         &self,
         boundaries: &[String],
@@ -208,16 +211,23 @@ impl EncryptedStore {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT subject_uri,
-                   COUNT(DISTINCT CASE WHEN kind = 'like' THEN actor_did END),
-                   COUNT(DISTINCT CASE WHEN kind = 'repost' THEN actor_did END),
-                   MIN(CASE WHEN kind = 'like' AND ?2 IS NOT NULL AND actor_did = ?2 THEN uri END),
-                   MIN(CASE WHEN kind = 'repost' AND ?2 IS NOT NULL AND actor_did = ?2 THEN uri END)
-                 FROM interaction
-                 WHERE boundary IN (SELECT value FROM json_each(?1))
-                   AND retained_at > ?3
-                   AND subject_uri IN (SELECT value FROM json_each(?4))
-                 GROUP BY subject_uri",
+                "SELECT s.subject_uri, s.like_count, s.repost_count,
+                   s.viewer_like, (SELECT boundary FROM interaction WHERE uri = s.viewer_like),
+                   s.viewer_repost, (SELECT boundary FROM interaction WHERE uri = s.viewer_repost)
+                 FROM (
+                   SELECT i.subject_uri,
+                     COUNT(DISTINCT CASE WHEN i.kind = 'like' THEN i.actor_did END) AS like_count,
+                     COUNT(DISTINCT CASE WHEN i.kind = 'repost' THEN i.actor_did END) AS repost_count,
+                     MIN(CASE WHEN i.kind = 'like' AND i.actor_did = ?2 THEN i.uri END) AS viewer_like,
+                     MIN(CASE WHEN i.kind = 'repost' AND i.actor_did = ?2 THEN i.uri END) AS viewer_repost
+                   FROM interaction i
+                   JOIN post_boundary subject_b
+                     ON subject_b.uri = i.subject_uri AND subject_b.boundary = i.boundary
+                   WHERE i.boundary IN (SELECT value FROM json_each(?1))
+                     AND i.retained_at > ?3
+                     AND i.subject_uri IN (SELECT value FROM json_each(?4))
+                   GROUP BY i.subject_uri
+                 ) s",
             )
             .map_err(StoreError::Open)?;
         statement
@@ -230,8 +240,8 @@ impl EncryptedStore {
                             like_count: row.get(1)?,
                             repost_count: row.get(2)?,
                             reply_count: 0,
-                            viewer_like: row.get(3)?,
-                            viewer_repost: row.get(4)?,
+                            viewer_like: ViewerRecord::from_columns(row.get(3)?, row.get(4)?),
+                            viewer_repost: ViewerRecord::from_columns(row.get(5)?, row.get(6)?),
                         },
                     ))
                 },
@@ -263,6 +273,8 @@ impl EncryptedStore {
                 "SELECT p.reply_parent_uri, COUNT(DISTINCT p.uri)
                  FROM post p
                  JOIN post_boundary b ON b.uri = p.uri
+                 JOIN post_boundary parent_b
+                   ON parent_b.uri = p.reply_parent_uri AND parent_b.boundary = b.boundary
                  WHERE b.boundary IN (SELECT value FROM json_each(?1))
                    AND p.retained_at > ?2
                    AND p.reply_parent_uri IS NOT NULL
@@ -1328,6 +1340,7 @@ mod tests {
         let red_tail = "did:web:stratos.example.test/red-tail";
         let parent_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/parent";
         let reply_both = "at://did:plc:fayevalentine/zone.stratos.feed.post/reply-both";
+        insert_post_in(&mut store, parent_uri, &[bebop, red_tail]);
 
         store
             .apply_actor_page(ActorPage {
@@ -1397,12 +1410,110 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            faye_summaries[parent_uri].viewer_like.as_deref(),
-            Some("at://did:plc:fayevalentine/app.bsky.feed.like/one")
+            faye_summaries[parent_uri].viewer_like,
+            Some(ViewerRecord {
+                uri: "at://did:plc:fayevalentine/app.bsky.feed.like/one".to_owned(),
+                boundary: bebop.to_owned(),
+            })
         );
         assert_eq!(
-            faye_summaries[parent_uri].viewer_repost.as_deref(),
-            Some("at://did:plc:fayevalentine/app.bsky.feed.repost/one")
+            faye_summaries[parent_uri].viewer_repost,
+            Some(ViewerRecord {
+                uri: "at://did:plc:fayevalentine/app.bsky.feed.repost/one".to_owned(),
+                boundary: red_tail.to_owned(),
+            })
+        );
+    }
+
+    fn insert_post_in(store: &mut EncryptedStore, uri: &str, boundaries: &[&str]) {
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:spikespiegel".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: uri.to_owned(),
+                    author_did: "did:plc:spikespiegel".to_owned(),
+                    cid: "bafyspike".to_owned(),
+                    sort_at: OLDEST.to_owned(),
+                    indexed_at: OLDEST.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: br#"{"text":"top"}"#.to_vec(),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: boundaries
+                        .iter()
+                        .map(|&boundary| boundary.to_owned())
+                        .collect(),
+                }],
+                deletes: Vec::new(),
+                updated_at: OLDEST.to_owned(),
+                interactions: InteractionChanges::default(),
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn multi_boundary_counts_ignore_rows_in_a_boundary_that_does_not_hold_the_subject() {
+        let mut store = open_store();
+        let bebop = "did:web:stratos.example.test/bebop";
+        let red_tail = "did:web:stratos.example.test/red-tail";
+        let parent_uri = "at://did:plc:spikespiegel/zone.stratos.feed.post/bebop-only";
+        insert_post_in(&mut store, parent_uri, &[bebop]);
+
+        store
+            .apply_actor_page(ActorPage {
+                authority_did: "did:web:stratos.example.test".to_owned(),
+                actor_did: "did:plc:fayevalentine".to_owned(),
+                sequence: 1,
+                upserts: vec![ProjectionPost {
+                    uri: "at://did:plc:fayevalentine/zone.stratos.feed.post/claim".to_owned(),
+                    author_did: "did:plc:fayevalentine".to_owned(),
+                    cid: "bafyfayeclaim".to_owned(),
+                    sort_at: MIDDLE.to_owned(),
+                    indexed_at: MIDDLE.to_owned(),
+                    retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                    record_json: post_record_with_reply("Claim", parent_uri, parent_uri),
+                    blob_refs_json: b"[]".to_vec(),
+                    boundaries: vec![red_tail.to_owned()],
+                }],
+                deletes: Vec::new(),
+                updated_at: NEWEST.to_owned(),
+                interactions: InteractionChanges {
+                    upserts: [InteractionKind::Like, InteractionKind::Repost]
+                        .into_iter()
+                        .map(|kind| ProjectionInteraction {
+                            uri: format!("at://did:plc:fayevalentine/{}/claim", kind.collection()),
+                            actor_did: "did:plc:fayevalentine".to_owned(),
+                            kind,
+                            subject_uri: parent_uri.to_owned(),
+                            boundary: red_tail.to_owned(),
+                            indexed_at: MIDDLE.to_owned(),
+                            retained_at: "2098-05-03T00:00:00.000Z".to_owned(),
+                        })
+                        .collect(),
+                    deletes: Vec::new(),
+                },
+            })
+            .unwrap();
+
+        let boundaries = vec![bebop.to_owned(), red_tail.to_owned()];
+        let uris = vec![parent_uri.to_owned()];
+        assert!(
+            store
+                .reply_counts_for_boundaries(&boundaries, &uris, READ_AT)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .interaction_summaries_for_boundaries(
+                    &boundaries,
+                    Some("did:plc:fayevalentine"),
+                    &uris,
+                    READ_AT,
+                )
+                .unwrap()
+                .is_empty()
         );
     }
 }

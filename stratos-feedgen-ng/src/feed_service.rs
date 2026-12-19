@@ -68,8 +68,28 @@ pub struct PostView {
 pub struct ViewerState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub like: Option<String>,
+    #[serde(rename = "likeBoundary", skip_serializing_if = "Option::is_none")]
+    pub like_boundary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repost: Option<String>,
+    #[serde(rename = "repostBoundary", skip_serializing_if = "Option::is_none")]
+    pub repost_boundary: Option<String>,
+}
+
+impl ViewerState {
+    fn from_records(
+        like: Option<crate::store::ViewerRecord>,
+        repost: Option<crate::store::ViewerRecord>,
+    ) -> Self {
+        let (like, like_boundary) = like.map(|record| (record.uri, record.boundary)).unzip();
+        let (repost, repost_boundary) = repost.map(|record| (record.uri, record.boundary)).unzip();
+        Self {
+            like,
+            like_boundary,
+            repost,
+            repost_boundary,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -334,10 +354,7 @@ pub(crate) fn to_post_view(
         like_count: summary.like_count,
         repost_count: summary.repost_count,
         reply_count: summary.reply_count,
-        viewer: ViewerState {
-            like: summary.viewer_like,
-            repost: summary.viewer_repost,
-        },
+        viewer: ViewerState::from_records(summary.viewer_like, summary.viewer_repost),
     })
 }
 
@@ -761,7 +778,9 @@ mod tests {
             post["viewer"],
             serde_json::json!({
                 "like": like(FAYE, "one").uri,
+                "likeBoundary": "bebop",
                 "repost": repost(FAYE, "two").uri,
+                "repostBoundary": "bebop",
             })
         );
     }
@@ -1521,5 +1540,6 @@ mod tests {
         assert_eq!(posts[1]["likeCount"], 1);
         assert_eq!(posts[1]["replyCount"], 1);
         assert_eq!(posts[1]["viewer"]["like"], like_uri);
+        assert_eq!(posts[1]["viewer"]["likeBoundary"], "bebop");
     }
 }

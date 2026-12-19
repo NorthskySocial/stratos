@@ -1107,7 +1107,10 @@ fn a_like_is_counted_on_the_post_of_its_own_subject_spelling_only() {
 
     let current = &summaries[CURRENT_SPACE_POST];
     assert_eq!(current.like_count, 1);
-    assert_eq!(current.viewer_like.as_deref(), Some(CURRENT_LIKE));
+    assert_eq!(
+        current.viewer_like.as_ref().map(|like| like.uri.as_str()),
+        Some(CURRENT_LIKE)
+    );
     let legacy = &summaries[LEGACY_SPACE_POST];
     assert_eq!(legacy.like_count, 1);
     assert_eq!(legacy.viewer_like, None);

@@ -1731,9 +1731,17 @@ export const stratosLexicons: LexiconDoc[] = [
           "type": "string",
           "description": "URI of the viewer's like record."
         },
+        "likeBoundary": {
+          "type": "string",
+          "description": "Boundary that holds the viewer's like record. Present with like. Pass it to delete the record."
+        },
         "repost": {
           "type": "string",
           "description": "URI of the viewer's repost record."
+        },
+        "repostBoundary": {
+          "type": "string",
+          "description": "Boundary that holds the viewer's repost record. Present with repost. Pass it to delete the record."
         }
       }
     },

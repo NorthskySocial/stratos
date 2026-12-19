@@ -392,8 +392,32 @@ pub struct InteractionSummary {
     pub like_count: u32,
     pub repost_count: u32,
     pub reply_count: u32,
-    pub viewer_like: Option<String>,
-    pub viewer_repost: Option<String>,
+    pub viewer_like: Option<ViewerRecord>,
+    pub viewer_repost: Option<ViewerRecord>,
+}
+
+/// One of the viewer's own interaction records. A delete needs the boundary
+/// as well as the record key, and a post can sit in several boundaries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ViewerRecord {
+    pub uri: String,
+    pub boundary: String,
+}
+
+impl ViewerRecord {
+    fn in_boundary(uri: Option<String>, boundary: &str) -> Option<Self> {
+        uri.map(|uri| Self {
+            uri,
+            boundary: boundary.to_owned(),
+        })
+    }
+
+    fn from_columns(uri: Option<String>, boundary: Option<String>) -> Option<Self> {
+        Some(Self {
+            uri: uri?,
+            boundary: boundary?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
