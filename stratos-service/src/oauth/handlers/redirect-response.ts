@@ -9,26 +9,31 @@ export type EnrollmentRedirectErrorCode =
   | 'AuthorizationError'
   | 'CallbackError'
 
-/**
- * Redirect the browser back to a verified caller target with a fixed failure
- * code, or return `false` so the caller can fall back to JSON.
- */
-export function trySendFailureRedirect(deps: {
+export interface FailureRedirectDeps {
   res: express.Response
   redirectTo: string | undefined
   allowedSchemes: string[]
   errorCode: EnrollmentRedirectErrorCode
   logger: Logger | undefined
-}): boolean {
-  const { res, redirectTo, allowedSchemes, errorCode, logger } = deps
-  if (!redirectTo) return false
+}
+
+/**
+ * Parse a stored redirect target and enforce its scheme before redirecting, or
+ * return `undefined` so the caller can fall back to JSON.
+ */
+export function parseAllowedRedirectUrl(
+  redirectTo: string | null | undefined,
+  allowedSchemes: string[],
+  logger: Logger | undefined,
+): URL | undefined {
+  if (!redirectTo) return undefined
 
   let url: URL
   try {
     url = new URL(redirectTo)
   } catch {
     logger?.warn({}, 'stored redirect is not a valid URL; answering with JSON')
-    return false
+    return undefined
   }
 
   if (!allowedSchemes.includes(url.protocol)) {
@@ -36,8 +41,20 @@ export function trySendFailureRedirect(deps: {
       { origin: url.origin },
       'stored redirect uses a disallowed scheme; answering with JSON',
     )
-    return false
+    return undefined
   }
+
+  return url
+}
+
+/**
+ * Redirect the browser back to a verified caller target with a fixed failure
+ * code, or return `false` so the caller can fall back to JSON.
+ */
+export function trySendFailureRedirect(deps: FailureRedirectDeps): boolean {
+  const { res, redirectTo, allowedSchemes, errorCode, logger } = deps
+  const url = parseAllowedRedirectUrl(redirectTo, allowedSchemes, logger)
+  if (!url) return false
 
   url.searchParams.set('stratos_enrolled', 'false')
   url.searchParams.set('error', errorCode)

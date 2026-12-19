@@ -111,9 +111,9 @@ operator action.
 When a request carries a verified `redirect_uri`, Stratos returns failures to
 your app with `?stratos_enrolled=false&error=<code>`. The browser stays on the
 Stratos origin with a JSON error such as `{ "error": "InvalidRequest" }` or
-`{ "error": "CallbackError" }` only when no verified `redirect_uri` exists:
-for example, `redirect_uri` was omitted or rejected, or the OAuth `state` was
-missing, expired, or malformed. See
+`{ "error": "CallbackError" }` only when no verified `redirect_uri` exists.
+This happens when `redirect_uri` was omitted or rejected, or when the OAuth
+`state` was missing, expired, or malformed. See
 [Handling the result](/client/enrollment#handling-the-result).
 
 ## Requests go to the PDS instead of Stratos

@@ -193,8 +193,8 @@ OAuth state), Stratos responds on the Stratos origin with a JSON error:
 | -------------------- | ------- | ----------------------------------------------------------------------- |
 | `InvalidRequest`     | 400     | Missing `handle`, unknown room, or a missing or rejected `redirect_uri` |
 | `AuthorizationError` | 400/500 | Starting OAuth failed without a verified `redirect_uri`                 |
-| `EnrollmentDenied`   | 403     | The user may not enroll, for example they are not on the allowlist      |
-| `InvalidState`       | 400     | The OAuth state is missing or invalid                                   |
+| `EnrollmentDenied`   | 403     | The user may not enroll, or their enrollment is inactive or held        |
+| `InvalidState`       | 400     | Invalid room enrollment state                                           |
 | `CallbackError`      | 500     | The callback failed for another reason                                  |
 
 A successful enrollment redirects back to your app with

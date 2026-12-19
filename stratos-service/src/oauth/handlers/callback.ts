@@ -29,6 +29,7 @@ import {
   type RoomOAuthState,
 } from '../room-oauth-state.js'
 import {
+  parseAllowedRedirectUrl,
   trySendFailureRedirect,
   type EnrollmentRedirectErrorCode,
 } from './redirect-response.js'
@@ -576,26 +577,13 @@ function sendOAuthResponse(deps: {
     logger,
   } = deps
 
-  if (redirectTo) {
-    try {
-      const url = new URL(redirectTo)
-      if (allowedSchemes.includes(url.protocol)) {
-        url.searchParams.set('stratos_enrolled', 'true')
-        if (roomState) {
-          url.searchParams.set('stratos_enrollment', 'pending')
-        }
-        return res.redirect(url.toString())
-      }
-      logger?.warn(
-        { origin: url.origin },
-        'stored redirect uses a disallowed scheme; answering with JSON',
-      )
-    } catch {
-      logger?.warn(
-        {},
-        'stored redirect is not a valid URL; answering with JSON',
-      )
+  const url = parseAllowedRedirectUrl(redirectTo, allowedSchemes, logger)
+  if (url) {
+    url.searchParams.set('stratos_enrolled', 'true')
+    if (roomState) {
+      url.searchParams.set('stratos_enrollment', 'pending')
     }
+    return res.redirect(url.toString())
   }
 
   res.json({

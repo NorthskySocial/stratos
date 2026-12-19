@@ -31,19 +31,20 @@ export function encodeRoomOAuthState(state: RoomOAuthState): string {
 function parseRoomStatePayload(
   state: string,
 ): Record<string, unknown> | undefined {
-  let parsed: Record<string, unknown> | null
+  let parsed: unknown
   try {
-    parsed = JSON.parse(state) as Record<string, unknown> | null
+    parsed = JSON.parse(state)
   } catch {
     return undefined
   }
-  if (parsed === null) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return undefined
   }
-  if (parsed['kind'] !== ROOM_STATE_KIND) {
+  const value = parsed as Record<string, unknown>
+  if (value['kind'] !== ROOM_STATE_KIND) {
     return undefined
   }
-  return parsed
+  return value
 }
 
 /**

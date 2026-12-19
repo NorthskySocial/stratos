@@ -29,6 +29,7 @@
     "src/oauth/admin-user-store.ts",
     "src/oauth/handlers/authorize.ts",
     "src/oauth/handlers/callback.ts",
+    "src/oauth/handlers/redirect-response.ts",
     "src/oauth/handlers/room-post.ts",
     "src/oauth/handlers/room-status.ts",
     "src/oauth/handlers/rooms.ts",

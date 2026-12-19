@@ -306,13 +306,13 @@ When no verified `redirect_uri` exists (for example, `redirect_uri` was omitted,
 rejected, or the OAuth state was missing or expired), Stratos answers on its
 own origin with a JSON error:
 
-| Step      | Status | `error`              | Cause                                                         |
-| --------- | ------ | -------------------- | ------------------------------------------------------------- |
-| authorize | 400    | `InvalidRequest`     | Missing `handle`, unknown room, or a rejected `redirect_uri`. |
-| authorize | 400    | `AuthorizationError` | The handle did not resolve or starting OAuth failed.          |
-| callback  | 403    | `EnrollmentDenied`   | The account is not eligible, or its enrollment is inactive.   |
-| callback  | 400    | `InvalidState`       | Invalid room enrollment state.                                |
-| callback  | 500    | `CallbackError`      | The authorization did not complete.                           |
+| Step      | Status  | `error`              | Cause                                                         |
+| --------- | ------- | -------------------- | ------------------------------------------------------------- |
+| authorize | 400     | `InvalidRequest`     | Missing `handle`, unknown room, or a rejected `redirect_uri`. |
+| authorize | 400/500 | `AuthorizationError` | The handle did not resolve or starting OAuth failed.          |
+| callback  | 403     | `EnrollmentDenied`   | The account is not eligible, or its enrollment is inactive.   |
+| callback  | 400     | `InvalidState`       | Invalid room enrollment state.                                |
+| callback  | 500     | `CallbackError`      | The authorization did not complete.                           |
 
 ### Complete flow
 
