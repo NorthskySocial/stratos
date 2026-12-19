@@ -1240,7 +1240,10 @@
       "promptSection": "base",
       "surface": "Feedgen feed page reads: URI ordering, cursor comparison and interaction summary joins",
       "ownership": "production-owned",
-      "paths": ["stratos-feedgen-ng/src/store/read.rs"],
+      "paths": [
+        "stratos-feedgen-ng/src/store/read.rs",
+        "stratos-feedgen-ng/src/server/posts.rs"
+      ],
       "workstream": "canonical-uri",
       "status": "done",
       "decision": "list_initial_posts and list_posts_after_cursor join post_boundary to post on uri and order a page by sort_at descending, then uri ascending, so among posts with the same sort_at the order is the byte order of the URI strings. That order differs between at:// and at:space/ URIs, and a row an earlier build wrote in the old spelling sorts by its own bytes, and the cursor comparison uses the same string order (see uri-feed-pagination-cursors). interaction_summaries matches interaction.subject_uri against the served post URIs with IN and returns the counts keyed by subject_uri; ProjectionReader::prepare passes the page's post URIs, and feed_service.rs joins the summaries back by post.uri, so an interaction whose subject_uri is spelled differently from the stored post URI is not counted. blob_post finds a post by exact uri equality for the getBlob uri parameter. All of this is derived projection state.",
@@ -1273,6 +1276,7 @@
         "lexicons/zone/stratos/feed/post.json",
         "lexicons/zone/stratos/feedgen/getFeed.json",
         "lexicons/zone/stratos/feedgen/getBlob.json",
+        "lexicons/zone/stratos/feedgen/getPosts.json",
         "stratos-core/src/lexicons/vendored/com/atproto/repo/strongRef.json",
         "stratos-core/src/lexicons/vendored/app/bsky/embed/record.json",
         "stratos-core/src/lexicons/vendored/app/bsky/feed/like.json",

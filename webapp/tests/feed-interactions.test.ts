@@ -40,6 +40,8 @@ describe('fetchFeedgenPosts interaction fields', () => {
         repostCount: 1,
         viewer: {
           like: 'at://did:plc:shinji/app.bsky.feed.like/3kunit01',
+          likeBoundary: 'did:web:stratos.example/nerve',
+          repostBoundary: 'did:web:stratos.example/seele',
         },
       }),
       'did:web:feedgen.example',
@@ -49,8 +51,12 @@ describe('fetchFeedgenPosts interaction fields', () => {
     expect(result.ok).toBe(true)
     expect(result.posts[0]).toMatchObject({
       likeCount: 3,
-      viewer: { like: 'at://did:plc:shinji/app.bsky.feed.like/3kunit01' },
+      viewer: {
+        like: 'at://did:plc:shinji/app.bsky.feed.like/3kunit01',
+        likeBoundary: 'did:web:stratos.example/nerve',
+      },
     })
+    expect(result.posts[0].viewer).not.toHaveProperty('repostBoundary')
   })
 
   it('leaves the fields off a post that carries none', async () => {

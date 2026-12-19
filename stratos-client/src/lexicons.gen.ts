@@ -1731,9 +1731,17 @@ export const stratosLexicons: LexiconDoc[] = [
           "type": "string",
           "description": "URI of the viewer's like record."
         },
+        "likeBoundary": {
+          "type": "string",
+          "description": "Boundary that holds the viewer's like record. Present with like. Pass it to delete the record."
+        },
         "repost": {
           "type": "string",
           "description": "URI of the viewer's repost record."
+        },
+        "repostBoundary": {
+          "type": "string",
+          "description": "Boundary that holds the viewer's repost record. Present with repost. Pass it to delete the record."
         }
       }
     },
@@ -1766,6 +1774,53 @@ export const stratosLexicons: LexiconDoc[] = [
           "type": "string"
         }
       }
+    }
+  }
+},
+{
+  "lexicon": 1,
+  "id": "zone.stratos.feedgen.getPosts",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Fetch boundary-scoped post views by URI across Stratos and PDS custody. Requires service-auth.",
+      "parameters": {
+        "type": "params",
+        "required": ["uris"],
+        "properties": {
+          "uris": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 25,
+            "items": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "Record URI in at:// or at:space/ form."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["posts"],
+          "properties": {
+            "posts": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "zone.stratos.feedgen.getFeed#postView"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "FeedNotReady"
+        }
+      ]
     }
   }
 },

@@ -20,7 +20,11 @@ pub(super) async fn get_blob(
     let now = OffsetDateTime::now_utc().unix_timestamp().max(0) as u64;
     let verified = match timeout(
         FEED_REQUEST_TIMEOUT,
-        state.verifier.verify_authorization(authorization, now),
+        state.verifier.verify_method_authorization(
+            authorization,
+            "zone.stratos.feedgen.getBlob",
+            now,
+        ),
     )
     .await
     {

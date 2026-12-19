@@ -117,9 +117,36 @@ where
         authorization: Option<&str>,
         now: u64,
     ) -> Result<VerifiedFeedRequest, AuthError> {
+        self.verify_with_lxm_check(authorization, now, |lxm| {
+            lxm.is_some_and(|lxm| self.allowed_lxms.iter().any(|allowed| allowed == lxm))
+        })
+        .await
+    }
+
+    pub async fn verify_method_authorization(
+        &self,
+        authorization: Option<&str>,
+        expected_lxm: &str,
+        now: u64,
+    ) -> Result<VerifiedFeedRequest, AuthError> {
+        self.verify_with_lxm_check(authorization, now, |lxm| {
+            self.allowed_lxms
+                .iter()
+                .any(|allowed| allowed == expected_lxm)
+                && lxm == Some(expected_lxm)
+        })
+        .await
+    }
+
+    async fn verify_with_lxm_check(
+        &self,
+        authorization: Option<&str>,
+        now: u64,
+        lxm_allowed: impl FnOnce(Option<&str>) -> bool,
+    ) -> Result<VerifiedFeedRequest, AuthError> {
         let token = extract_bearer_token(authorization)?;
         let parsed = ParsedJwt::parse(token)?;
-        parsed.validate_claims(&self.feedgen_did, &self.allowed_lxms, now)?;
+        parsed.validate_claims(&self.feedgen_did, now, lxm_allowed)?;
         let key = self.resolve_key(&parsed.claims.issuer, false).await?;
         if !verifies_jwt_signature(&key, &parsed) {
             let refreshed_key = self.resolve_key(&parsed.claims.issuer, true).await?;
@@ -197,8 +224,8 @@ impl ParsedJwt {
     fn validate_claims(
         &self,
         feedgen_did: &str,
-        allowed_lxms: &[String],
         now: u64,
+        lxm_allowed: impl FnOnce(Option<&str>) -> bool,
     ) -> Result<(), AuthError> {
         crate::identifier::Did::parse(self.claims.issuer.clone())
             .map_err(|_| AuthError::InvalidToken)?;
@@ -208,12 +235,7 @@ impl ParsedJwt {
         if self.claims.audience != feedgen_did {
             return Err(AuthError::BadJwtAudience);
         }
-        if self
-            .claims
-            .lxm
-            .as_deref()
-            .is_none_or(|lxm| !allowed_lxms.iter().any(|allowed| allowed == lxm))
-        {
+        if !lxm_allowed(self.claims.lxm.as_deref()) {
             return Err(AuthError::BadJwtLexiconMethod);
         }
         Ok(())
@@ -573,5 +595,75 @@ mod tests {
             ])
             .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn verify_method_authorization_rejects_mismatched_lxm_before_key_resolution() {
+        let key = p256_key();
+        let did_key = p256_did_key(&key);
+        let verifier = FeedRequestVerifier::new(
+            FEEDGEN_DID,
+            [
+                GET_FEED.to_owned(),
+                "zone.stratos.feedgen.getPosts".to_owned(),
+            ],
+            StubResolver {
+                keys: [did_key.clone(), did_key],
+                fail: false,
+                calls: Mutex::new(Vec::new()),
+            },
+        );
+        let feed_token = p256_token(&key, FEEDGEN_DID, Some(GET_FEED), NOW + 60, None);
+        assert_eq!(
+            verifier
+                .verify_method_authorization(
+                    Some(&format!("Bearer {feed_token}")),
+                    "zone.stratos.feedgen.getPosts",
+                    NOW,
+                )
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert!(verifier.resolver.calls.lock().unwrap().is_empty());
+
+        let disallowed_expected = p256_token(
+            &key,
+            FEEDGEN_DID,
+            Some("zone.stratos.feedgen.getPostThread"),
+            NOW + 60,
+            None,
+        );
+        assert_eq!(
+            verifier
+                .verify_method_authorization(
+                    Some(&format!("Bearer {disallowed_expected}")),
+                    "zone.stratos.feedgen.getPostThread",
+                    NOW,
+                )
+                .await
+                .unwrap_err(),
+            AuthError::BadJwtLexiconMethod
+        );
+        assert!(verifier.resolver.calls.lock().unwrap().is_empty());
+
+        let posts_token = p256_token(
+            &key,
+            FEEDGEN_DID,
+            Some("zone.stratos.feedgen.getPosts"),
+            NOW + 60,
+            None,
+        );
+        let verified = verifier
+            .verify_method_authorization(
+                Some(&format!("Bearer {posts_token}")),
+                "zone.stratos.feedgen.getPosts",
+                NOW,
+            )
+            .await
+            .unwrap();
+        assert_eq!(verified.viewer_did, USER_DID);
+        assert_eq!(verified.lxm, "zone.stratos.feedgen.getPosts");
+        assert_eq!(verifier.resolver.calls.lock().unwrap().as_slice(), [false]);
     }
 }

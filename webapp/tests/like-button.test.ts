@@ -137,6 +137,70 @@ describe('LikeButton.svelte', () => {
     expect(screen.getByText('1 like')).toBeInTheDocument()
   })
 
+  it('unlikes in the boundary the feed says holds the like', async () => {
+    const otherBoundary = 'did:web:stratos.example/seele'
+    renderButton(
+      'stratos',
+      post({
+        boundaries: [BOUNDARY, otherBoundary],
+        viewer: { like: LIKE_URI, likeBoundary: otherBoundary },
+      }),
+    )
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Unlike' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Like' })).toBeInTheDocument(),
+    )
+    expect(responder.requests).toEqual([
+      expect.objectContaining({
+        path: '/xrpc/zone.stratos.repo.deleteRecord',
+        body: expect.objectContaining({ boundary: otherBoundary }),
+      }),
+    ])
+  })
+
+  it('unlikes a like made here in the boundary it was written in', async () => {
+    responder.respondWith(200, { uri: LIKE_URI, cid: 'bafyreilike' })
+    renderButton(
+      'stratos',
+      post({ boundaries: [BOUNDARY, 'did:web:stratos.example/seele'] }),
+    )
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Like' }))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Unlike' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Like' })).toBeInTheDocument(),
+    )
+    expect(responder.requests.map(({ path, body }) => [path, body])).toEqual([
+      [
+        '/xrpc/zone.stratos.repo.createRecord',
+        expect.objectContaining({ boundary: BOUNDARY }),
+      ],
+      [
+        '/xrpc/zone.stratos.repo.deleteRecord',
+        expect.objectContaining({ boundary: BOUNDARY, rkey: '3kunit01' }),
+      ],
+    ])
+  })
+
+  it('does not guess the like boundary for a post in several boundaries', async () => {
+    renderButton(
+      'stratos',
+      post({
+        boundaries: [BOUNDARY, 'did:web:stratos.example/seele'],
+        viewer: { like: LIKE_URI },
+      }),
+    )
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Unlike' }))
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(responder.requests).toEqual([])
+    expect(screen.getByRole('button', { name: 'Unlike' })).toBeInTheDocument()
+  })
+
   it('disables the button with a reason for PDS custody and sends nothing', async () => {
     renderButton('pds', post())
 

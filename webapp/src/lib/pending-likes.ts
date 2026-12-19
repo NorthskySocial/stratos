@@ -4,6 +4,8 @@ import { SvelteMap } from 'svelte/reactivity'
 /** What the member did to a post's like since the feed last said what they had. */
 export interface PendingLike {
   likeUri: string | undefined
+  /** The boundary the like was written in. A delete must name it. */
+  likeBoundary: string | undefined
   likeCount: number
 }
 

@@ -19,7 +19,8 @@
           "replyCount": 0,
           "uri": "at://did:plc:spikespiegel/zone.stratos.feed.post/see-you-space-cowboy",
           "viewer": {
-            "like": "at://did:plc:fayevalentine/app.bsky.feed.like/swordfish"
+            "like": "at://did:plc:fayevalentine/app.bsky.feed.like/swordfish",
+            "likeBoundary": "did:web:stratos.example.test/bebop"
           }
         }
       }
