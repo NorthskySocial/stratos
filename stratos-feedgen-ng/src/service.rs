@@ -177,26 +177,6 @@ impl ProjectionReader {
     ) -> Result<Option<VerifiedSpaceBase>, StoreError> {
         self.store.verified_space_base(space_uri, actor_did)
     }
-    pub fn promote_verified_space_repo(
-        &mut self,
-        target: &VerifiedSpaceTarget,
-        base_rev: Option<&str>,
-        commit: &MacVerifiedCommit,
-        change_set: &ChangeSet,
-        retained_at: &str,
-        observed_at: &str,
-    ) -> Result<(), StoreError> {
-        self.promote_verified_space_repo_with_policy(
-            target,
-            base_rev,
-            commit,
-            change_set,
-            retained_at,
-            observed_at,
-            &InteractionPolicy::default(),
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn promote_verified_space_repo_with_policy(
         &mut self,
@@ -219,24 +199,6 @@ impl ProjectionReader {
         )?;
         self.admission.invalidate_boundary(&target.boundary);
         Ok(())
-    }
-
-    pub fn replace_verified_space_repo(
-        &mut self,
-        target: &VerifiedSpaceTarget,
-        commit: &MacVerifiedCommit,
-        records: &[VerifiedSpaceRecord],
-        retained_at: &str,
-        observed_at: &str,
-    ) -> Result<(), StoreError> {
-        self.replace_verified_space_repo_with_policy(
-            target,
-            commit,
-            records,
-            retained_at,
-            observed_at,
-            &InteractionPolicy::default(),
-        )
     }
 
     pub fn replace_verified_space_repo_with_policy(
@@ -982,13 +944,14 @@ mod tests {
                 .unwrap();
 
         reader
-            .promote_verified_space_repo(
+            .promote_verified_space_repo_with_policy(
                 &target,
                 None,
                 &empty_repo_commit(),
                 &change_set,
                 RETAINED,
                 OBSERVED,
+                &crate::config::InteractionPolicy::default(),
             )
             .unwrap();
 
@@ -1012,7 +975,14 @@ mod tests {
         let (other_token, other_page) = reader.prepare(read_request("other")).unwrap().unwrap();
 
         reader
-            .replace_verified_space_repo(&target, &empty_repo_commit(), &[], RETAINED, OBSERVED)
+            .replace_verified_space_repo_with_policy(
+                &target,
+                &empty_repo_commit(),
+                &[],
+                RETAINED,
+                OBSERVED,
+                &crate::config::InteractionPolicy::default(),
+            )
             .unwrap();
 
         assert!(reader.release(token, page, 2).is_none());
@@ -1027,8 +997,14 @@ mod tests {
         let wrong_digest =
             crate::space_mac::MacVerifiedCommit::for_tests(FAYE, CREW_SPACE, FIRST_REV, [9; 32]);
 
-        let outcome =
-            reader.replace_verified_space_repo(&target, &wrong_digest, &[], RETAINED, OBSERVED);
+        let outcome = reader.replace_verified_space_repo_with_policy(
+            &target,
+            &wrong_digest,
+            &[],
+            RETAINED,
+            OBSERVED,
+            &crate::config::InteractionPolicy::default(),
+        );
 
         assert!(outcome.is_err());
         assert!(reader.release(token, page, 2).is_some());
