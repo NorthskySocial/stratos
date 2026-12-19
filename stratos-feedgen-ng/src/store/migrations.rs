@@ -1,8 +1,11 @@
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 struct Migration {
     version: u32,
     sql: &'static str,
+    /// Runs after `sql` in the same transaction, for a step that must share
+    /// Rust code with ingestion.
+    backfill: Option<fn(&Transaction<'_>) -> rusqlite::Result<()>>,
 }
 
 const MIGRATIONS: &[Migration] = &[
@@ -117,6 +120,7 @@ const MIGRATIONS: &[Migration] = &[
         CREATE INDEX suppression_marker_source_sequence_idx
           ON suppression_marker(source_id, sequence);
     "#,
+        backfill: None,
     },
     Migration {
         version: 2,
@@ -127,6 +131,7 @@ const MIGRATIONS: &[Migration] = &[
         CREATE INDEX space_sync_pending_verification_boundary_idx
           ON space_sync_pending_verification(boundary, space_uri, did);
     "#,
+        backfill: None,
     },
     Migration {
         version: 3,
@@ -138,6 +143,7 @@ const MIGRATIONS: &[Migration] = &[
           enrolled INTEGER NOT NULL CHECK (enrolled IN (0, 1))
         );
     "#,
+        backfill: None,
     },
     Migration {
         version: 4,
@@ -145,6 +151,7 @@ const MIGRATIONS: &[Migration] = &[
         CREATE INDEX actor_enrollment_enrolled_did_idx
           ON actor_enrollment(enrolled, did);
     "#,
+        backfill: None,
     },
     Migration {
         version: 5,
@@ -173,6 +180,7 @@ const MIGRATIONS: &[Migration] = &[
             WHERE stage.space_uri = space_cursor.space_uri AND stage.did = space_cursor.did
           );
     "#,
+        backfill: None,
     },
     Migration {
         version: 6,
@@ -190,6 +198,7 @@ const MIGRATIONS: &[Migration] = &[
         INSERT INTO pds_member_generation (boundary, did, generation)
           SELECT boundary, did, 0 FROM membership_baseline WHERE custody = 'pds';
     "#,
+        backfill: None,
     },
     Migration {
         version: 7,
@@ -235,6 +244,7 @@ const MIGRATIONS: &[Migration] = &[
           AND NOT EXISTS (SELECT 1 FROM space_sync_pending_verification WHERE space_uri = OLD.space_uri AND did = OLD.did);
         END;
     "#,
+        backfill: None,
     },
     // Label state belongs to the authority, not to membership, so unenroll and
     // source cleanup never clear it.
@@ -258,6 +268,7 @@ const MIGRATIONS: &[Migration] = &[
         ) WITHOUT ROWID;
         CREATE INDEX label_subject_author_idx ON label_subject(authority_did, author_did, state);
     "#,
+        backfill: None,
     },
     Migration {
         version: 9,
@@ -284,6 +295,7 @@ const MIGRATIONS: &[Migration] = &[
           DELETE FROM interaction WHERE subject_uri = OLD.uri;
         END;
     "#,
+        backfill: None,
     },
     // The space URI spelling changed, so rows keyed by an earlier spelling can
     // never match again. Everything purged is derived and a verified sync
@@ -339,6 +351,7 @@ const MIGRATIONS: &[Migration] = &[
         ) WITHOUT ROWID;
         CREATE INDEX space_repo_record_boundary_idx ON space_repo_record(boundary, did);
     "#,
+        backfill: None,
     },
     // Pages are no longer staged: a poll proves its ops in memory and writes
     // once, so nothing reads these tables or their cursors again.
@@ -354,6 +367,7 @@ const MIGRATIONS: &[Migration] = &[
         DROP TABLE space_sync_stage;
         DROP TABLE space_cursor;
     "#,
+        backfill: None,
     },
     // A cursor now records the boundaries it was read under; an existing one
     // has none, which reads as unknown and makes the first poll replay the log
@@ -381,54 +395,47 @@ const MIGRATIONS: &[Migration] = &[
         ALTER TABLE label_subject_rebuilt RENAME TO label_subject;
         CREATE INDEX label_subject_author_idx ON label_subject(authority_did, author_did, state);
     "#,
+        backfill: None,
     },
     Migration {
         version: 13,
         sql: r#"
         ALTER TABLE post ADD COLUMN reply_parent_uri TEXT;
         ALTER TABLE post ADD COLUMN reply_root_uri TEXT;
+        ALTER TABLE post ADD COLUMN is_reply INTEGER NOT NULL DEFAULT 0 CHECK (is_reply IN (0, 1));
         CREATE INDEX post_reply_parent_idx
           ON post(reply_parent_uri, sort_at ASC, uri ASC)
           WHERE reply_parent_uri IS NOT NULL;
         CREATE INDEX post_reply_root_idx
           ON post(reply_root_uri, sort_at ASC, uri ASC)
           WHERE reply_root_uri IS NOT NULL;
-        UPDATE post
-          SET reply_parent_uri = CASE
-                WHEN json_valid(CAST(record_json AS TEXT))
-                 AND json_type(CAST(record_json AS TEXT), '$.reply.parent.uri') = 'text'
-                 AND octet_length(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri')) <= 2048
-                 AND (
-                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), 1, 5) = 'at://'
-                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'))
-                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), '/', '')) = 4)
-                   OR
-                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), 1, 9) = 'at:space/'
-                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'))
-                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri'), '/', '')) = 6)
-                 )
-                THEN json_extract(CAST(record_json AS TEXT), '$.reply.parent.uri')
-                ELSE NULL
-              END,
-              reply_root_uri = CASE
-                WHEN json_valid(CAST(record_json AS TEXT))
-                 AND json_type(CAST(record_json AS TEXT), '$.reply.root.uri') = 'text'
-                 AND octet_length(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri')) <= 2048
-                 AND (
-                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), 1, 5) = 'at://'
-                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'))
-                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), '/', '')) = 4)
-                   OR
-                   (substr(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), 1, 9) = 'at:space/'
-                     AND length(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'))
-                       - length(replace(json_extract(CAST(record_json AS TEXT), '$.reply.root.uri'), '/', '')) = 6)
-                 )
-                THEN json_extract(CAST(record_json AS TEXT), '$.reply.root.uri')
-                ELSE NULL
-              END;
     "#,
+        backfill: Some(backfill_reply_references),
     },
 ];
+
+/// Classifies stored posts with the same reader ingestion uses, so a replay
+/// of a retained record cannot change whether it is a reply.
+fn backfill_reply_references(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut replies = Vec::new();
+    {
+        let mut statement = transaction.prepare("SELECT uri, record_json FROM post")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let reply = super::ReplyReference::from_record_json(row.get_ref(1)?.as_bytes()?);
+            if reply.is_reply {
+                replies.push((row.get::<_, String>(0)?, reply));
+            }
+        }
+    }
+    let mut update = transaction.prepare(
+        "UPDATE post SET is_reply = 1, reply_parent_uri = ?2, reply_root_uri = ?3 WHERE uri = ?1",
+    )?;
+    for (uri, reply) in replies {
+        update.execute(params![uri, reply.parent_uri, reply.root_uri])?;
+    }
+    Ok(())
+}
 
 pub(super) fn apply(connection: &mut Connection) -> rusqlite::Result<()> {
     apply_migrations(connection, MIGRATIONS)
@@ -454,6 +461,9 @@ fn apply_migrations(connection: &mut Connection, migrations: &[Migration]) -> ru
         }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(migration.sql)?;
+        if let Some(backfill) = migration.backfill {
+            backfill(&transaction)?;
+        }
         transaction.execute(
             "INSERT INTO schema_migration (version, applied_at) VALUES (?1, unixepoch())",
             [migration.version],
@@ -546,6 +556,7 @@ mod tests {
         let migration = Migration {
             version: 1,
             sql: "CREATE TABLE temporary_projection (id INTEGER); INVALID SQL;",
+            backfill: None,
         };
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -1225,10 +1236,12 @@ mod tests {
             .map(|migration| Migration {
                 version: migration.version,
                 sql: migration.sql,
+                backfill: migration.backfill,
             })
             .chain(std::iter::once(Migration {
                 version: purge.version,
                 sql: failing_purge.leak(),
+                backfill: None,
             }))
             .collect();
 
@@ -1501,10 +1514,12 @@ mod tests {
             .map(|migration| Migration {
                 version: migration.version,
                 sql: migration.sql,
+                backfill: migration.backfill,
             })
             .chain(std::iter::once(Migration {
                 version: drop_batch.version,
                 sql: failing_drop.leak(),
+                backfill: None,
             }))
             .collect();
 
@@ -1906,10 +1921,12 @@ mod tests {
             .map(|migration| Migration {
                 version: migration.version,
                 sql: migration.sql,
+                backfill: migration.backfill,
             })
             .chain(std::iter::once(Migration {
                 version: scope_batch.version,
                 sql: failing_batch.leak(),
+                backfill: None,
             }))
             .collect();
 
@@ -1921,7 +1938,7 @@ mod tests {
     }
 
     #[test]
-    fn migration_thirteen_backfills_valid_reply_uris_and_leaves_legacy_and_top_level_null() {
+    fn migration_thirteen_classifies_replies_as_ingestion_does() {
         let mut connection = Connection::open_in_memory().unwrap();
         apply_through(&mut connection, LAST_VERSION_BEFORE_REPLIES).unwrap();
         assert_eq!(version_of(&connection), 12);
@@ -1931,6 +1948,8 @@ mod tests {
         let space_reply_uri = format!("{SPACE}/{JET}/zone.stratos.feed.post/reply-two");
         let legacy_reply_uri = "at://did:plc:edward/zone.stratos.feed.post/reply-legacy-uri";
         let malformed_reply_uri = "at://did:plc:edward/zone.stratos.feed.post/reply-malformed";
+        let invalid_did_reply_uri = "at://did:plc:edward/zone.stratos.feed.post/reply-invalid-did";
+        let empty_rkey_reply_uri = "at://did:plc:edward/zone.stratos.feed.post/reply-empty-rkey";
 
         let stratos_reply_json = serde_json::json!({
             "$type": "zone.stratos.feed.post",
@@ -1968,6 +1987,18 @@ mod tests {
                 "root": "not-an-object"
             }
         });
+        let reply_to_unusable_parent = |parent: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "$type": "zone.stratos.feed.post",
+                "text": "Invalid parent",
+                "createdAt": THEN,
+                "reply": {
+                    "parent": { "uri": parent, "cid": "bafyparent" },
+                    "root": { "uri": parent, "cid": "bafyroot" }
+                }
+            }))
+            .unwrap()
+        };
 
         for (uri, author, record_json) in [
             (
@@ -2000,6 +2031,16 @@ mod tests {
                 EDWARD,
                 serde_json::to_vec(&malformed_reply_json).unwrap(),
             ),
+            (
+                invalid_did_reply_uri.to_owned(),
+                EDWARD,
+                reply_to_unusable_parent("at://not-a-did/zone.stratos.feed.post/swordfish"),
+            ),
+            (
+                empty_rkey_reply_uri.to_owned(),
+                EDWARD,
+                reply_to_unusable_parent("at://did:plc:spikespiegel/zone.stratos.feed.post/"),
+            ),
         ] {
             connection
                 .execute(
@@ -2013,30 +2054,45 @@ mod tests {
         apply(&mut connection).unwrap();
         assert_eq!(version_of(&connection), 13);
 
-        let lookup = |uri: &str| -> (Option<String>, Option<String>) {
+        let lookup = |uri: &str| -> (bool, Option<String>, Option<String>) {
             connection
                 .query_row(
-                    "SELECT reply_parent_uri, reply_root_uri FROM post WHERE uri = ?1",
+                    "SELECT is_reply, reply_parent_uri, reply_root_uri FROM post WHERE uri = ?1",
                     [uri],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .unwrap()
         };
 
-        assert_eq!(lookup(top_level_uri), (None, None));
+        assert_eq!(lookup(top_level_uri), (false, None, None));
         assert_eq!(
             lookup(stratos_reply_uri),
-            (Some(SPIKE_POST.to_owned()), Some(SPIKE_POST.to_owned()))
+            (
+                true,
+                Some(SPIKE_POST.to_owned()),
+                Some(SPIKE_POST.to_owned())
+            )
         );
         assert_eq!(
             lookup(&space_reply_uri),
             (
+                true,
                 Some(stratos_reply_uri.to_owned()),
                 Some(JET_POST.to_owned())
             )
         );
-        assert_eq!(lookup(legacy_reply_uri), (None, None));
-        assert_eq!(lookup(malformed_reply_uri), (None, None));
+        for unusable_reply in [
+            legacy_reply_uri,
+            malformed_reply_uri,
+            invalid_did_reply_uri,
+            empty_rkey_reply_uri,
+        ] {
+            assert_eq!(
+                lookup(unusable_reply),
+                (true, None, None),
+                "{unusable_reply}"
+            );
+        }
 
         let index_names = schema_names(&connection, "index");
         assert!(index_names.contains(&"post_reply_parent_idx".to_owned()));

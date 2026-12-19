@@ -823,11 +823,17 @@ Render the response through a local object URL; a direct image URL cannot carry 
 Missing blob views retain the existing custody-specific client path. PDS blob support is not added by this endpoint.
 See [Private feed attachments](../docs/client/feedgen-blobs.md) for the full contract and cache limits.
 
+`getFeed` takes an optional `filter`. `posts_with_replies`, the default, returns every post.
+`posts_no_replies` omits every post that carries a `reply` reference, including one whose parent
+cannot be resolved. Send the same `filter` with each `cursor`. Any other value returns
+`400 InvalidRequest`. A feed generator older than this parameter ignores it and returns replies.
+
 Each post view also has `likeCount` and `repostCount`, the number of members who like or
-repost the post in the feed's boundary. The Rust feed generator always returns both, with `0`
-when there are none. `viewer` holds `like` and `repost`, the URIs of the viewer's own like and
-repost records. A key is absent when the viewer has no such record. Use the rkey at the end of
-that URI to delete it with `deleteBoundaryRecord`.
+repost the post in the feed's boundary. `replyCount` is the number of visible direct replies to
+the post in the feed's boundary; two replies from one member count as two. The Rust feed
+generator always returns all three, with `0` when there are none. `viewer` holds `like` and
+`repost`, the URIs of the viewer's own like and repost records. A key is absent when the viewer
+has no such record. Use the rkey at the end of that URI to delete it with `deleteBoundaryRecord`.
 
 ### Scope utilities
 

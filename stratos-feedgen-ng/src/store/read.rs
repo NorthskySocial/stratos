@@ -163,25 +163,22 @@ impl EncryptedStore {
         limit: i64,
         as_of: &str,
     ) -> Result<Vec<FeedPost>, StoreError> {
-        let sql = match filter {
-            FeedFilter::PostsWithReplies => {
+        let include_replies = filter == FeedFilter::PostsWithReplies;
+        let mut statement = self
+            .connection
+            .prepare(
                 "SELECT p.uri, p.author_did, p.cid, p.sort_at, p.indexed_at, p.record_json, p.blob_refs_json,
                   COALESCE((SELECT json_group_array(boundary) FROM post_boundary WHERE uri = p.uri), '[]')
                  FROM post_boundary b JOIN post p ON p.uri = b.uri
-                 WHERE b.boundary = ?1 AND p.retained_at > ?2
-                 ORDER BY b.sort_at DESC, b.uri ASC LIMIT ?3"
-            }
-            FeedFilter::PostsNoReplies => {
-                "SELECT p.uri, p.author_did, p.cid, p.sort_at, p.indexed_at, p.record_json, p.blob_refs_json,
-                  COALESCE((SELECT json_group_array(boundary) FROM post_boundary WHERE uri = p.uri), '[]')
-                 FROM post_boundary b JOIN post p ON p.uri = b.uri
-                 WHERE b.boundary = ?1 AND p.retained_at > ?2 AND p.reply_parent_uri IS NULL
-                 ORDER BY b.sort_at DESC, b.uri ASC LIMIT ?3"
-            }
-        };
-        let mut statement = self.connection.prepare(sql).map_err(StoreError::Open)?;
+                 WHERE b.boundary = ?1 AND p.retained_at > ?2 AND (?3 OR p.is_reply = 0)
+                 ORDER BY b.sort_at DESC, b.uri ASC LIMIT ?4",
+            )
+            .map_err(StoreError::Open)?;
         statement
-            .query_map(params![boundary, as_of, limit], feed_post_from_row)
+            .query_map(
+                params![boundary, as_of, include_replies, limit],
+                feed_post_from_row,
+            )
             .map_err(StoreError::Open)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(StoreError::Open)
@@ -195,27 +192,28 @@ impl EncryptedStore {
         limit: i64,
         as_of: &str,
     ) -> Result<Vec<FeedPost>, StoreError> {
-        let sql = match filter {
-            FeedFilter::PostsWithReplies => {
+        let include_replies = filter == FeedFilter::PostsWithReplies;
+        let mut statement = self
+            .connection
+            .prepare(
                 "SELECT p.uri, p.author_did, p.cid, p.sort_at, p.indexed_at, p.record_json, p.blob_refs_json,
                   COALESCE((SELECT json_group_array(boundary) FROM post_boundary WHERE uri = p.uri), '[]')
                  FROM post_boundary b JOIN post p ON p.uri = b.uri
-                 WHERE b.boundary = ?1 AND p.retained_at > ?2 AND (b.sort_at < ?3 OR (b.sort_at = ?3 AND b.uri > ?4))
-                 ORDER BY b.sort_at DESC, b.uri ASC LIMIT ?5"
-            }
-            FeedFilter::PostsNoReplies => {
-                "SELECT p.uri, p.author_did, p.cid, p.sort_at, p.indexed_at, p.record_json, p.blob_refs_json,
-                  COALESCE((SELECT json_group_array(boundary) FROM post_boundary WHERE uri = p.uri), '[]')
-                 FROM post_boundary b JOIN post p ON p.uri = b.uri
-                 WHERE b.boundary = ?1 AND p.retained_at > ?2 AND p.reply_parent_uri IS NULL
-                   AND (b.sort_at < ?3 OR (b.sort_at = ?3 AND b.uri > ?4))
-                 ORDER BY b.sort_at DESC, b.uri ASC LIMIT ?5"
-            }
-        };
-        let mut statement = self.connection.prepare(sql).map_err(StoreError::Open)?;
+                 WHERE b.boundary = ?1 AND p.retained_at > ?2 AND (?3 OR p.is_reply = 0)
+                   AND (b.sort_at < ?4 OR (b.sort_at = ?4 AND b.uri > ?5))
+                 ORDER BY b.sort_at DESC, b.uri ASC LIMIT ?6",
+            )
+            .map_err(StoreError::Open)?;
         statement
             .query_map(
-                params![boundary, as_of, cursor.sort_at, cursor.uri, limit],
+                params![
+                    boundary,
+                    as_of,
+                    include_replies,
+                    cursor.sort_at,
+                    cursor.uri,
+                    limit
+                ],
                 feed_post_from_row,
             )
             .map_err(StoreError::Open)?
@@ -781,12 +779,15 @@ mod tests {
 
     #[test]
     fn posts_no_replies_filter_omits_replies_and_paginates_cleanly() {
+        const UNUSABLE_PARENT: &str = "at://did:plc:spikespiegel/zone.stratos.feed.post/";
         let mut store = open_store();
         let root_a = "at://did:plc:spikespiegel/zone.stratos.feed.post/top-a";
         let reply_a = "at://did:plc:spikespiegel/zone.stratos.feed.post/reply-a";
         let root_b = "at://did:plc:spikespiegel/zone.stratos.feed.post/top-b";
         let reply_b = "at://did:plc:spikespiegel/zone.stratos.feed.post/reply-b";
         let root_c = "at://did:plc:spikespiegel/zone.stratos.feed.post/top-c";
+        let newest_orphan = "at://did:plc:spikespiegel/zone.stratos.feed.post/orphan-new";
+        let older_orphan = "at://did:plc:spikespiegel/zone.stratos.feed.post/orphan-old";
 
         let make_post = |uri: &str, sort_at: &str, parent: Option<&str>| ProjectionPost {
             uri: uri.to_owned(),
@@ -809,10 +810,20 @@ mod tests {
                 actor_did: "did:plc:spikespiegel".to_owned(),
                 sequence: 1,
                 upserts: vec![
+                    make_post(
+                        newest_orphan,
+                        "1998-04-03T00:00:06.000Z",
+                        Some(UNUSABLE_PARENT),
+                    ),
                     make_post(root_c, "1998-04-03T00:00:05.000Z", None),
                     make_post(reply_b, "1998-04-03T00:00:04.000Z", Some(root_b)),
                     make_post(root_b, "1998-04-03T00:00:03.000Z", None),
                     make_post(reply_a, "1998-04-03T00:00:02.000Z", Some(root_a)),
+                    make_post(
+                        older_orphan,
+                        "1998-04-03T00:00:01.500Z",
+                        Some(UNUSABLE_PARENT),
+                    ),
                     make_post(root_a, "1998-04-03T00:00:01.000Z", None),
                 ],
                 deletes: Vec::new(),
@@ -832,7 +843,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             all.posts.iter().map(|p| p.uri.as_str()).collect::<Vec<_>>(),
-            vec![root_c, reply_b, root_b, reply_a, root_a]
+            vec![
+                newest_orphan,
+                root_c,
+                reply_b,
+                root_b,
+                reply_a,
+                older_orphan,
+                root_a
+            ]
         );
 
         let page1 = store

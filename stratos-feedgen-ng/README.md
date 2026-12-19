@@ -317,9 +317,10 @@ with a minimum of one second. `FEEDGEN_STAGE_TARGET_MAX_ROWS`,
 The store is at schema version 13. Migration 12 adds the label scope to the
 cursor, and an existing cursor has none. The first poll after the upgrade
 therefore reads the label log again from the start, once, and feeds stay closed
-until it reaches the head. Migration 13 adds `reply_parent_uri` and
-`reply_root_uri` columns with partial indexes on `post` and backfills valid
-canonical reply URIs from `record_json`. An older binary refuses a migrated
+until it reaches the head. Migration 13 adds `is_reply`, `reply_parent_uri` and
+`reply_root_uri` columns with partial indexes on `post`. It backfills them from
+`record_json` with the same reader as ingestion. A post with a `reply` is a
+reply even when its parent URI is not valid. An older binary refuses a migrated
 database.
 
 Each pass logs `event=pds_space_sync_pass` with the counts `promoted`,

@@ -135,16 +135,17 @@ pub(super) fn apply_verified_space_stage_row(
         &record_json,
         &blob_refs_json,
     );
-    let (reply_parent_uri, reply_root_uri) = extract_reply_uris(&record_json);
+    let reply = ReplyReference::from_record_json(&record_json);
     transaction
         .execute(
-            "INSERT INTO post (uri, author_did, cid, sort_at, indexed_at, retained_at, projection_bytes, record_json, blob_refs_json, row_version, reply_parent_uri, reply_root_uri)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11)
+            "INSERT INTO post (uri, author_did, cid, sort_at, indexed_at, retained_at, projection_bytes, record_json, blob_refs_json, row_version, reply_parent_uri, reply_root_uri, is_reply)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, ?12)
              ON CONFLICT(uri) DO UPDATE SET author_did = excluded.author_did, cid = excluded.cid,
                sort_at = excluded.sort_at, indexed_at = excluded.indexed_at, retained_at = excluded.retained_at,
                projection_bytes = excluded.projection_bytes, record_json = excluded.record_json,
                blob_refs_json = excluded.blob_refs_json, row_version = post.row_version + 1,
-               reply_parent_uri = excluded.reply_parent_uri, reply_root_uri = excluded.reply_root_uri",
+               reply_parent_uri = excluded.reply_parent_uri, reply_root_uri = excluded.reply_root_uri,
+               is_reply = excluded.is_reply",
             params![
                 stage.uri,
                 actor_did,
@@ -155,8 +156,9 @@ pub(super) fn apply_verified_space_stage_row(
                 projection_bytes,
                 record_json,
                 blob_refs_json,
-                reply_parent_uri,
-                reply_root_uri,
+                reply.parent_uri,
+                reply.root_uri,
+                reply.is_reply,
             ],
         )
         .map_err(StoreError::Open)?;

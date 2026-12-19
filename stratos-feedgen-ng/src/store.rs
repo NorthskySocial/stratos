@@ -416,19 +416,35 @@ fn feed_post_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FeedPost> {
     })
 }
 
-pub(crate) fn extract_reply_uris(record_json: &[u8]) -> (Option<String>, Option<String>) {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(record_json) else {
-        return (None, None);
-    };
-    let Some(reply) = value.get("reply") else {
-        return (None, None);
-    };
-    let extract_valid_uri = |key: &str| -> Option<String> {
-        let uri = reply.get(key)?.get("uri")?.as_str()?;
-        (uri.len() <= MAX_SUBJECT_URI_BYTES && crate::identifier::RecordUri::parse(uri).is_ok())
-            .then(|| uri.to_owned())
-    };
-    (extract_valid_uri("parent"), extract_valid_uri("root"))
+/// The reply reference of a post record. A record that names a reply is a
+/// reply even when its parent or root URI is unusable, so the top-level
+/// filter still omits it.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct ReplyReference {
+    pub is_reply: bool,
+    pub parent_uri: Option<String>,
+    pub root_uri: Option<String>,
+}
+
+impl ReplyReference {
+    pub(crate) fn from_record_json(record_json: &[u8]) -> Self {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(record_json) else {
+            return Self::default();
+        };
+        let Some(reply) = value.get("reply").filter(|reply| !reply.is_null()) else {
+            return Self::default();
+        };
+        let valid_uri = |key: &str| -> Option<String> {
+            let uri = reply.get(key)?.get("uri")?.as_str()?;
+            (uri.len() <= MAX_SUBJECT_URI_BYTES && crate::identifier::RecordUri::parse(uri).is_ok())
+                .then(|| uri.to_owned())
+        };
+        Self {
+            is_reply: true,
+            parent_uri: valid_uri("parent"),
+            root_uri: valid_uri("root"),
+        }
+    }
 }
 
 fn projection_bytes(post: &ProjectionPost) -> i64 {
