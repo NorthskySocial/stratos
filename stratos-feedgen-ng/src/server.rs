@@ -33,6 +33,7 @@ mod identity;
 mod posts;
 mod response;
 mod thread;
+mod viewer_request;
 
 use authorization::ensure_viewer_authorization;
 #[cfg(test)]
@@ -45,6 +46,7 @@ use identity::{
 use posts::get_posts;
 use response::{current_timestamp, private_bytes, private_json, xrpc_error};
 use thread::get_post_thread;
+use viewer_request::{invalid_request, serve_viewer_read, verify_viewer};
 
 pub(super) struct ServerState {
     pub(super) config: FeedgenConfig,
