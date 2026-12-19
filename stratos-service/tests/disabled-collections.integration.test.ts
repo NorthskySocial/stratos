@@ -105,10 +105,8 @@ describe('disabled collections integration', () => {
 
     harness.ctx.cfg.stratos.disabledCollections = [REPOST]
 
-    // HOSTED_SPACE_COLLECTIONS stays static regardless of runtime denylist.
     expect(HOSTED_SPACE_COLLECTIONS).toContain(REPOST)
 
-    // createRecord for repost fails with 400 InvalidCollection.
     const createRes = await harness.call(CREATE, asMember(FAYE), {
       boundary: HARNESS_ENGINEERING,
       repo: FAYE,
@@ -122,7 +120,6 @@ describe('disabled collections integration', () => {
       message: 'Collection app.bsky.feed.repost is disabled on this service',
     })
 
-    // putRecord for repost fails with 400 InvalidCollection.
     const putRes = await harness.call(PUT, asMember(FAYE), {
       boundary: HARNESS_ENGINEERING,
       repo: FAYE,
@@ -136,7 +133,6 @@ describe('disabled collections integration', () => {
       message: 'Collection app.bsky.feed.repost is disabled on this service',
     })
 
-    // applyWrites create for repost fails with 400 InvalidCollection.
     const batchCreateRes = await harness.call(APPLY_WRITES, asMember(FAYE), {
       boundary: HARNESS_ENGINEERING,
       repo: FAYE,
@@ -155,7 +151,6 @@ describe('disabled collections integration', () => {
       message: 'Collection app.bsky.feed.repost is disabled on this service',
     })
 
-    // applyWrites update for repost fails with 400 InvalidCollection.
     const batchUpdateRes = await harness.call(APPLY_WRITES, asMember(FAYE), {
       boundary: HARNESS_ENGINEERING,
       repo: FAYE,
@@ -174,7 +169,6 @@ describe('disabled collections integration', () => {
       message: 'Collection app.bsky.feed.repost is disabled on this service',
     })
 
-    // Posts and likes still succeed.
     const postRes = await harness.call(CREATE, asMember(FAYE), {
       boundary: HARNESS_ENGINEERING,
       repo: FAYE,
@@ -197,7 +191,6 @@ describe('disabled collections integration', () => {
     })
     expect(likeRes.status).toBe(200)
 
-    // deleteRecord of a pre-existing repost still succeeds.
     const deleteRes = await harness.call(DELETE, asMember(FAYE), {
       boundary: HARNESS_ENGINEERING,
       repo: FAYE,
@@ -209,7 +202,6 @@ describe('disabled collections integration', () => {
       (await harness.recordRows(`at://${FAYE}/${REPOST}/swordfish01`)).record,
     ).toBeNull()
 
-    // applyWrites #delete of a pre-existing repost still succeeds.
     const batchDeleteRes = await harness.call(APPLY_WRITES, asMember(SPIKE), {
       boundary: HARNESS_ENGINEERING,
       repo: SPIKE,
