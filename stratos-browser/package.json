@@ -25,10 +25,10 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@atproto/api": "^0.32.7",
-    "@atproto/lexicon": "^0.7.22",
-    "@atproto/oauth-client-browser": "^0.5.19",
-    "@atproto/oauth-types": "^0.8.0",
+    "@atproto/api": "^0.32.11",
+    "@atproto/lexicon": "^0.7.25",
+    "@atproto/oauth-client-browser": "^0.5.22",
+    "@atproto/oauth-types": "^0.8.1",
     "@northskysocial/stratos-client": "workspace:*"
   },
   "devDependencies": {

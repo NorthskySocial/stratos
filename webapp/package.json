@@ -18,11 +18,11 @@
   },
   "dependencies": {
     "@atcute/cbor": "^2.3.8",
-    "@atproto/api": "^0.32.7",
+    "@atproto/api": "^0.32.11",
     "@atproto/crypto": "^0.5.8",
-    "@atproto/lexicon": "^0.7.22",
-    "@atproto/oauth-client-browser": "^0.5.19",
-    "@atproto/oauth-types": "^0.8.0",
+    "@atproto/lexicon": "^0.7.25",
+    "@atproto/oauth-client-browser": "^0.5.22",
+    "@atproto/oauth-types": "^0.8.1",
     "@atproto/syntax": "^0.7.9",
     "@northskysocial/stratos-browser": "workspace:*",
     "@northskysocial/stratos-core": "workspace:*"
