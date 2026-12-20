@@ -28,7 +28,7 @@ a host that accepts the `at:space/` spelling. See
 | [Remote revocation](#credential-transport)                           | <Badge type="danger" text="not included" /> | A credential stays valid on a foreign PDS until it expires.                                                                                                   |
 | [Verified sync of PDS members](#verified-sync-at-the-feed-generator) | <Badge type="tip" text="shipped" />         | Each response carries a MAC and each state is promoted only when its set hash equals the commit's `data`. Nothing is staged.                                  |
 | [Full-content proof](#what-a-signature-proves)                       | <Badge type="danger" text="not included" /> | A signature or MAC covers the served view, not every permitted record.                                                                                        |
-| [`space-ref` validation](#lexicon-validation)                        | <Badge type="warning" text="workaround" />  | The installed validator accepts bad values. Runtime `parseSpaceUri` rejects them.                                                                             |
+| [`space-ref` validation](#lexicon-validation)                        | <Badge type="warning" text="workaround" />  | The installed validator rejects bad values. Stratos lexicons still declare plain strings and validate at runtime.                                             |
 | [Upstream pins](#pinned-upstream-revisions)                          | <Badge type="info" text="pinned" />         | Tests target fixed upstream revisions. A pin is not a deployed version.                                                                                       |
 
 Each row has its detail below.
@@ -224,18 +224,16 @@ No Stratos package, the webapp or Clubhouse sends
 `com.atproto.space.listSpaces` or `com.atproto.space.createSpace`. Internal
 space types and OAuth scope strings are unchanged by the URI spelling.
 
-The installed service validator, `@atproto/lexicon` 0.7.22, accepts a
-`space-ref` schema but also accepts an invalid space string: it does not
-enforce that format. The executable
+The installed service validator, `@atproto/lexicon`, enforces the `space-ref`
+format and rejects an invalid space string. Version 0.7.22 did not enforce the
+format. The executable
 `test/spaces-alignment/scenarios/installed-validator.test.ts` regression loads
-the service-installed package, checks its version, and verifies valid and
-malformed strings without normalization. It also confirms that runtime
-`parseSpaceUri` rejects the malformed strings.
+the service-installed package and checks that it and runtime `parseSpaceUri`
+accept or reject the same three strings.
 
 Keep custom lexicon references as plain strings and retain runtime
-`parseSpaceUri` validation. A future schema-only follow-up must first verify
-malformed-value rejection in the selected validator, then update the affected
-lexicons and regenerate bindings within its own scope.
+`parseSpaceUri` validation. A schema-only follow-up can switch the affected
+lexicons to `space-ref` and regenerate bindings within its own scope.
 
 :::
 
