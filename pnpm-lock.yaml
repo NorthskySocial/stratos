@@ -23,7 +23,7 @@ importers:
         version: 0.0.0-spaces-alpha-20261124235736
       '@eslint/js':
         specifier: ^10.0.1
-        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       '@stryker-mutator/core':
         specifier: ^10.1.1
         version: 10.1.1(@types/node@26.6.12)
@@ -38,19 +38,19 @@ importers:
         version: 26.6.12
       '@typescript-eslint/eslint-plugin':
         specifier: ^8.76.0
-        version: 8.76.0(@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 8.76.0(@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       '@typescript-eslint/parser':
         specifier: ^8.76.0
-        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       concurrently:
-        specifier: ^10.0.7
-        version: 10.0.7
+        specifier: ^10.1.0
+        version: 10.1.0
       eslint:
         specifier: ^10.17.0
-        version: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+        version: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       eslint-config-prettier:
         specifier: ^10.2.0
-        version: 10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       fast-check:
         specifier: 4.11.1
         version: 4.11.1
@@ -74,7 +74,7 @@ importers:
         version: typescript@7.0.2
       typescript-eslint:
         specifier: ^8.76.0
-        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/coverage-v8@5.1.2)(jsdom@31.3.0(@noble/hashes@1.8.0))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
@@ -278,7 +278,7 @@ importers:
         version: 0.18.0
       drizzle-orm:
         specifier: 1.0.0-rc.6
-        version: 1.0.0-rc.6(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/mssql@9.1.11(supports-color@10.2.2))(@types/pg@8.15.6)(mssql@11.0.2(supports-color@10.2.2))(pg@8.23.1)(postgres@4.3.0)(valibot@1.5.0(@typescript/typescript6@6.0.2))(zod@4.6.7)
+        version: 1.0.0-rc.6(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/mssql@9.1.11(supports-color@11.0.0))(@types/pg@8.15.6)(mssql@11.0.2(supports-color@11.0.0))(pg@8.23.1)(postgres@4.3.0)(valibot@1.5.0(@typescript/typescript6@6.0.2))(zod@4.6.7)
       ipaddr.js:
         specifier: ^2.5.0
         version: 2.5.0
@@ -289,15 +289,15 @@ importers:
         specifier: ^4.3.0
         version: 4.3.0
       undici:
-        specifier: ^8.13.1
-        version: 8.13.1
+        specifier: ^8.14.1
+        version: 8.14.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
-        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       '@stryker-mutator/core':
         specifier: ^10.1.1
         version: 10.1.1(@types/node@26.6.12)
@@ -309,10 +309,10 @@ importers:
         version: 26.6.12
       eslint:
         specifier: ^10.17.0
-        version: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+        version: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       eslint-config-prettier:
         specifier: ^10.2.0
-        version: 10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       fast-check:
         specifier: ^4.11.1
         version: 4.11.1
@@ -330,7 +330,7 @@ importers:
         version: typescript@7.0.2
       typescript-eslint:
         specifier: ^8.76.0
-        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/coverage-v8@5.1.2)(jsdom@31.3.0(@noble/hashes@1.8.0))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
@@ -399,7 +399,7 @@ importers:
         version: 0.5.25
       '@atproto/oauth-provider':
         specifier: ^0.27.6
-        version: 0.27.6(supports-color@10.2.2)
+        version: 0.27.6(supports-color@11.0.0)
       '@atproto/oauth-scopes':
         specifier: 0.0.0-spaces-alpha-20261124235736
         version: 0.0.0-spaces-alpha-20261124235736
@@ -411,7 +411,7 @@ importers:
         version: 0.7.9
       '@atproto/xrpc-server':
         specifier: ^0.13.24
-        version: 0.13.24(supports-color@10.2.2)
+        version: 0.13.24(supports-color@11.0.0)
       '@ipld/dag-cbor':
         specifier: ^11.0.0
         version: 11.0.0
@@ -432,7 +432,7 @@ importers:
         version: 0.301.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/instrumentation-runtime-node':
         specifier: ^0.38.0
-        version: 0.38.0(@opentelemetry/api@1.10.0)(supports-color@10.2.2)
+        version: 0.38.0(@opentelemetry/api@1.10.0)(supports-color@11.0.0)
       '@opentelemetry/resources':
         specifier: ^3.2.0
         version: 3.2.0(@opentelemetry/api@1.10.0)
@@ -453,13 +453,13 @@ importers:
         version: 2.8.6
       drizzle-orm:
         specifier: 1.0.0-rc.6
-        version: 1.0.0-rc.6(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/mssql@9.1.11(supports-color@10.2.2))(@types/pg@8.15.6)(mssql@11.0.2(supports-color@10.2.2))(pg@8.23.1)(postgres@4.3.0)(valibot@1.5.0(@typescript/typescript6@6.0.2))(zod@4.6.7)
+        version: 1.0.0-rc.6(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/mssql@9.1.11(supports-color@11.0.0))(@types/pg@8.15.6)(mssql@11.0.2(supports-color@11.0.0))(pg@8.23.1)(postgres@4.3.0)(valibot@1.5.0(@typescript/typescript6@6.0.2))(zod@4.6.7)
       express:
         specifier: ^5.3.0
-        version: 5.3.0(supports-color@10.2.2)
+        version: 5.3.0(supports-color@11.0.0)
       ioredis:
         specifier: ^6.2.0
-        version: 6.2.0(supports-color@10.2.2)
+        version: 6.2.0(supports-color@11.0.0)
       jose:
         specifier: ^6.3.1
         version: 6.3.1
@@ -485,8 +485,8 @@ importers:
         specifier: ^4.23.16
         version: 4.23.16
       ws:
-        specifier: ^8.23.0
-        version: 8.23.0
+        specifier: ^8.23.3
+        version: 8.23.3
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -496,7 +496,7 @@ importers:
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
-        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       '@stryker-mutator/core':
         specifier: ^10.1.1
         version: 10.1.1(@types/node@26.6.12)
@@ -511,7 +511,7 @@ importers:
         version: 4.3.5(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
       '@testcontainers/postgresql':
         specifier: ^12.2.3
-        version: 12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)
+        version: 12.2.3(bare-buffer@3.7.3)(supports-color@11.0.0)
       '@tsconfig/svelte':
         specifier: ^5.0.9
         version: 5.0.9
@@ -534,11 +534,11 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
       axios:
-        specifier: ^1.21.1
-        version: 1.21.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+        specifier: ^1.22.0
+        version: 1.22.0(debug@4.4.3(supports-color@11.0.0))(supports-color@11.0.0)
       eslint:
         specifier: ^10.17.0
-        version: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+        version: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       fast-check:
         specifier: ^4.11.1
         version: 4.11.1
@@ -556,7 +556,7 @@ importers:
         version: 4.3.5
       testcontainers:
         specifier: ^12.2.3
-        version: 12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)
+        version: 12.2.3(bare-buffer@3.7.3)(supports-color@11.0.0)
       tsc-alias:
         specifier: ^1.9.12
         version: 1.9.12
@@ -568,7 +568,7 @@ importers:
         version: typescript@7.0.2
       typescript-eslint:
         specifier: ^8.76.0
-        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       vite:
         specifier: ^8.4.4
         version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
@@ -608,7 +608,7 @@ importers:
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
-        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       '@northskysocial/stratos-client':
         specifier: workspace:*
         version: link:../stratos-client
@@ -638,13 +638,13 @@ importers:
         version: 6.0.3
       eslint:
         specifier: ^10.17.0
-        version: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+        version: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       eslint-config-prettier:
         specifier: ^10.2.0
-        version: 10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+        version: 10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       eslint-plugin-svelte:
         specifier: ^3.24.1
-        version: 3.24.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(svelte@5.59.2(@typescript-eslint/types@8.76.0))
+        version: 3.24.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(svelte@5.59.2(@typescript-eslint/types@8.76.0))
       globals:
         specifier: ^17.15.0
         version: 17.15.0
@@ -665,7 +665,7 @@ importers:
         version: typescript@7.0.2
       typescript-eslint:
         specifier: ^8.76.0
-        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       vite:
         specifier: ^8.4.4
         version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
@@ -3030,8 +3030,8 @@ packages:
   await-lock@3.0.0:
     resolution: {integrity: sha512-eO6fLiSnrJrMdjWMNK8zbVRXPs2TKJg78iKZd9wDpN3na5tcoV6EoeiOlMgk2QaAQ1gIrK1YuMsJHXWqz89tSA==}
 
-  axios@1.21.1:
-    resolution: {integrity: sha512-6eI5Q/Y4u/Um9dDlsRoq5pY2rxnUTv+L4PpLitnbk/i4jb3MxLZ5CsN5Ih3IysbeRYK4pR+P7qfMsOQl9fwwFQ==}
+  axios@1.22.0:
+    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
 
   axobject-query@4.1.0:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
@@ -3241,6 +3241,10 @@ packages:
     resolution: {integrity: sha512-7NzBL0rN6fMUW+f7A6Io4h40qQlG+xGmtMxfbnH/K7TAtt8JQWVQK+6g0UXKMeVJoyV5EkkNsErQ8pVD3bLHbA==}
     engines: {node: ^12.17.0 || ^14.13 || >=16.0.0}
 
+  chalk@6.0.1:
+    resolution: {integrity: sha512-/Ce6KNm3vIbWdMlNna6RVIZ/ICQxnJxCicet5LBKK9ZffBkqzDw0xh9EiKSljdRtiIQ1S1z4YgcscUUGzNCWrA==}
+    engines: {node: '>=22'}
+
   character-entities@2.0.2:
     resolution: {integrity: sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==}
 
@@ -3304,8 +3308,8 @@ packages:
     resolution: {integrity: sha512-KRs7WVDKg86PWiuAqhDrAQnTXZKraVcCc6vFdL14qrZ/DcWwuRo7VoiYXalXO7S5GKpqYiVEwCbgFDfxNHKJBQ==}
     engines: {node: ^12.20.0 || >=14}
 
-  concurrently@10.0.7:
-    resolution: {integrity: sha512-zMCeLhawVIj3SLbpg0/BWCdJl1wcBSpcHKbNrhaM01P3xAlEWcH30Lea2q+F4uGZ7YM0scDK0dgpWyn1uCJj6w==}
+  concurrently@10.1.0:
+    resolution: {integrity: sha512-Zg+cmqvXKtvYnrticZHTusSBbkerXjBJUjvta/ujFIskBX3luCQrKIX/yTuFC42XS/6x6Voe/NeAjwsfrdFz0g==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -4983,10 +4987,6 @@ packages:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
 
-  proxy-from-env@2.1.0:
-    resolution: {integrity: sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA==}
-    engines: {node: '>=10'}
-
   public-encrypt@4.0.3:
     resolution: {integrity: sha512-zVpa8oKZSz5bTMTFClc1fQOnyyEzpl5ozpi1B5YcvBrdohMjH2rfsBtyXcuNuwjsDIXmBYlF2N5FlJYhR29t8Q==}
 
@@ -5314,6 +5314,10 @@ packages:
     resolution: {integrity: sha512-tsaTIkKW9b4N+AEj+SVA+WhJzV7/zMhcSu78mLKWSk7cXMOSHsBKFWUs0fWwq8QyK3MgJBQRX6Gbi4kYbdvGkQ==}
     engines: {node: '>=18'}
 
+  string-width@8.3.0:
+    resolution: {integrity: sha512-ZbmZM0JCihQN91dWnxoipT2KOEyHqEyfRXUyjuRhW8b/xnqPDoq4gWEVApTVa9db2wN8mmoikgFBbjh71+cGeQ==}
+    engines: {node: '>=20'}
+
   string_decoder@1.1.1:
     resolution: {integrity: sha512-n/ShnvDi6FHbbVfviro+WojiFzv+s8MPMHBczVePfUpDJLwoLT0ht1l4YwBCbi8pJAveEEdnkHyPyTP/mzRfwg==}
 
@@ -5348,9 +5352,9 @@ packages:
     resolution: {integrity: sha512-Ub9mpW7mtzUC7yM7Vrl+CwvHvXa4WhKWROUM9YKmkOsI55dMSg2rhiA7Q5vwRixQk1ndQ2m8YiM6YhO+GJn9LQ==}
     engines: {node: '>=18', npm: '>=6'}
 
-  supports-color@10.2.2:
-    resolution: {integrity: sha512-SS+jx45GF1QjgEXQx4NJZV9ImqmO2NPz5FNsIHrsDjh2YsHnawpan7SNQ1o8NuhrbHZy9AZhIoCUiCeaW/C80g==}
-    engines: {node: '>=18'}
+  supports-color@11.0.0:
+    resolution: {integrity: sha512-/zyImLdxhdygBIaVX0xTlQhKaCDLCrm665aqHk8xqK/Pa6k61fL6gwQGQq1k31yNyz6x55PppQgF2DMyPQa5xw==}
+    engines: {node: '>=22'}
 
   supports-preserve-symlinks-flag@1.0.0:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
@@ -5580,10 +5584,6 @@ packages:
     resolution: {integrity: sha512-mLyPQnHwUxaM/rideoK/+KL8DaAJLRl4aBCfmX444aCSLnIaomqPLtNRe2jdCYcsk5wZzXrDIQC8ZeYNRAYyIA==}
     engines: {node: '>=20.18.1'}
 
-  undici@8.13.1:
-    resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==}
-    engines: {node: '>=22.19.0'}
-
   undici@8.14.1:
     resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
     engines: {node: '>=22.19.0'}
@@ -5800,8 +5800,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.3:
+    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -5852,8 +5852,8 @@ packages:
     resolution: {integrity: sha512-GZtjxm/J/4TSxuL3FNYjCmLktBTnIw/rVmKSIyKeYAZpmJB2ig9VauCC5xsa82GNKVKDAqpOn3KVzNt0zmrU0g==}
     engines: {node: '>=12'}
 
-  yargs@18.0.0:
-    resolution: {integrity: sha512-4UEqdc2RYGHZc7Doyqkrqiln3p9X2DZVxaGbwhn2pi7MrRagKaOcIKe8L3OxYcbhXLgLFUS3zAYuQjKBQgmuNg==}
+  yargs@18.2.0:
+    resolution: {integrity: sha512-9OpKOLeaoNFecEp7P6iYbzze/5CqWoH7N3SMs/6y1XF4nMvFMspEGZzJ6uFi9MmQwXhyzqYoSEKO3tvA3Z/o2w==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=23}
 
   yocto-queue@0.1.0:
@@ -5996,7 +5996,7 @@ snapshots:
       ipaddr.js: 2.5.0
       undici_v6: undici@6.29.1
       undici_v7: undici@7.30.2
-      undici_v8: undici@8.13.1
+      undici_v8: undici@8.14.1
 
   '@atproto-labs/fetch-node@0.6.1':
     dependencies:
@@ -6005,7 +6005,7 @@ snapshots:
       ipaddr.js: 2.5.0
       undici_v6: undici@6.29.1
       undici_v7: undici@7.30.2
-      undici_v8: undici@8.13.1
+      undici_v8: undici@8.14.1
 
   '@atproto-labs/fetch@0.5.1':
     dependencies:
@@ -6311,7 +6311,7 @@ snapshots:
     dependencies:
       '@atproto/oauth-provider-api': 0.12.1
 
-  '@atproto/oauth-provider@0.27.6(supports-color@10.2.2)':
+  '@atproto/oauth-provider@0.27.6(supports-color@11.0.0)':
     dependencies:
       '@atproto-labs/did-resolver': 0.3.15
       '@atproto-labs/fetch-node': 0.5.0
@@ -6339,7 +6339,7 @@ snapshots:
       disposable-email-domains-js: 1.27.0
       forwarded: 0.2.0
       http-errors: 2.0.1
-      ioredis: 6.2.0(supports-color@10.2.2)
+      ioredis: 6.2.0(supports-color@11.0.0)
       jose: 5.10.0
       zod: 3.25.76
     transitivePeerDependencies:
@@ -6443,12 +6443,12 @@ snapshots:
 
   '@atproto/ws-client@0.2.4':
     dependencies:
-      ws: 8.23.0
+      ws: 8.23.3
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@atproto/xrpc-server@0.13.24(supports-color@10.2.2)':
+  '@atproto/xrpc-server@0.13.24(supports-color@11.0.0)':
     dependencies:
       '@atproto/common': 0.8.17
       '@atproto/crypto': 0.5.9
@@ -6460,12 +6460,12 @@ snapshots:
       '@atproto/lexicon': 0.7.25
       '@atproto/ws-client': 0.2.4
       '@atproto/xrpc': 0.9.1
-      body-parser: 1.20.9(supports-color@10.2.2)
-      express: 4.22.3(supports-color@10.2.2)
+      body-parser: 1.20.9(supports-color@11.0.0)
+      express: 4.22.3(supports-color@11.0.0)
       http-errors: 2.0.1
       mime-types: 3.0.2
       rate-limiter-flexible: 2.4.2
-      ws: 8.23.0
+      ws: 8.23.3
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -6679,13 +6679,13 @@ snapshots:
 
   '@aws/lambda-invoke-store@0.3.0': {}
 
-  '@azure-rest/core-client@2.9.0(supports-color@10.2.2)':
+  '@azure-rest/core-client@2.9.0(supports-color@11.0.0)':
     dependencies:
       '@azure/abort-controller': 2.2.0
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
-      '@azure/core-rest-pipeline': 1.25.1(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
+      '@azure/core-rest-pipeline': 1.25.1(supports-color@11.0.0)
       '@azure/core-tracing': 1.4.0
-      '@typespec/ts-http-runtime': 0.3.11(supports-color@10.2.2)
+      '@typespec/ts-http-runtime': 0.3.11(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
@@ -6696,33 +6696,33 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@azure/core-auth@1.11.0(supports-color@10.2.2)':
+  '@azure/core-auth@1.11.0(supports-color@11.0.0)':
     dependencies:
       '@azure/abort-controller': 2.2.0
-      '@azure/core-util': 1.14.0(supports-color@10.2.2)
+      '@azure/core-util': 1.14.0(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
     optional: true
 
-  '@azure/core-client@1.11.2(supports-color@10.2.2)':
+  '@azure/core-client@1.11.2(supports-color@11.0.0)':
     dependencies:
       '@azure/abort-controller': 2.2.0
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
-      '@azure/core-rest-pipeline': 1.25.1(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
+      '@azure/core-rest-pipeline': 1.25.1(supports-color@11.0.0)
       '@azure/core-tracing': 1.4.0
-      '@azure/core-util': 1.14.0(supports-color@10.2.2)
-      '@azure/logger': 1.4.0(supports-color@10.2.2)
+      '@azure/core-util': 1.14.0(supports-color@11.0.0)
+      '@azure/logger': 1.4.0(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
     optional: true
 
-  '@azure/core-lro@2.7.2(supports-color@10.2.2)':
+  '@azure/core-lro@2.7.2(supports-color@11.0.0)':
     dependencies:
       '@azure/abort-controller': 2.2.0
-      '@azure/core-util': 1.14.0(supports-color@10.2.2)
-      '@azure/logger': 1.4.0(supports-color@10.2.2)
+      '@azure/core-util': 1.14.0(supports-color@11.0.0)
+      '@azure/logger': 1.4.0(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
@@ -6736,14 +6736,14 @@ snapshots:
   '@azure/core-process@1.0.0':
     optional: true
 
-  '@azure/core-rest-pipeline@1.25.1(supports-color@10.2.2)':
+  '@azure/core-rest-pipeline@1.25.1(supports-color@11.0.0)':
     dependencies:
       '@azure/abort-controller': 2.2.0
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
       '@azure/core-tracing': 1.4.0
-      '@azure/core-util': 1.14.0(supports-color@10.2.2)
-      '@azure/logger': 1.4.0(supports-color@10.2.2)
-      '@typespec/ts-http-runtime': 0.3.11(supports-color@10.2.2)
+      '@azure/core-util': 1.14.0(supports-color@11.0.0)
+      '@azure/logger': 1.4.0(supports-color@11.0.0)
+      '@typespec/ts-http-runtime': 0.3.11(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
@@ -6754,25 +6754,25 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@azure/core-util@1.14.0(supports-color@10.2.2)':
+  '@azure/core-util@1.14.0(supports-color@11.0.0)':
     dependencies:
       '@azure/abort-controller': 2.2.0
-      '@typespec/ts-http-runtime': 0.3.11(supports-color@10.2.2)
+      '@typespec/ts-http-runtime': 0.3.11(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
     optional: true
 
-  '@azure/identity@4.14.1(supports-color@10.2.2)':
+  '@azure/identity@4.14.1(supports-color@11.0.0)':
     dependencies:
       '@azure/abort-controller': 2.2.0
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
-      '@azure/core-client': 1.11.2(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
+      '@azure/core-client': 1.11.2(supports-color@11.0.0)
       '@azure/core-process': 1.0.0
-      '@azure/core-rest-pipeline': 1.25.1(supports-color@10.2.2)
+      '@azure/core-rest-pipeline': 1.25.1(supports-color@11.0.0)
       '@azure/core-tracing': 1.4.0
-      '@azure/core-util': 1.14.0(supports-color@10.2.2)
-      '@azure/logger': 1.4.0(supports-color@10.2.2)
+      '@azure/core-util': 1.14.0(supports-color@11.0.0)
+      '@azure/logger': 1.4.0(supports-color@11.0.0)
       '@azure/msal-browser': 5.30.0
       '@azure/msal-node': 7.2.3
       open: 11.0.4
@@ -6781,40 +6781,40 @@ snapshots:
       - supports-color
     optional: true
 
-  '@azure/keyvault-common@2.1.1(supports-color@10.2.2)':
+  '@azure/keyvault-common@2.1.1(supports-color@11.0.0)':
     dependencies:
-      '@azure-rest/core-client': 2.9.0(supports-color@10.2.2)
+      '@azure-rest/core-client': 2.9.0(supports-color@11.0.0)
       '@azure/abort-controller': 2.2.0
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
-      '@azure/core-rest-pipeline': 1.25.1(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
+      '@azure/core-rest-pipeline': 1.25.1(supports-color@11.0.0)
       '@azure/core-tracing': 1.4.0
-      '@azure/core-util': 1.14.0(supports-color@10.2.2)
-      '@azure/logger': 1.4.0(supports-color@10.2.2)
+      '@azure/core-util': 1.14.0(supports-color@11.0.0)
+      '@azure/logger': 1.4.0(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
     optional: true
 
-  '@azure/keyvault-keys@4.10.2(supports-color@10.2.2)':
+  '@azure/keyvault-keys@4.10.2(supports-color@11.0.0)':
     dependencies:
-      '@azure-rest/core-client': 2.9.0(supports-color@10.2.2)
+      '@azure-rest/core-client': 2.9.0(supports-color@11.0.0)
       '@azure/abort-controller': 2.2.0
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
-      '@azure/core-lro': 2.7.2(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
+      '@azure/core-lro': 2.7.2(supports-color@11.0.0)
       '@azure/core-paging': 1.7.0
-      '@azure/core-rest-pipeline': 1.25.1(supports-color@10.2.2)
+      '@azure/core-rest-pipeline': 1.25.1(supports-color@11.0.0)
       '@azure/core-tracing': 1.4.0
-      '@azure/core-util': 1.14.0(supports-color@10.2.2)
-      '@azure/keyvault-common': 2.1.1(supports-color@10.2.2)
-      '@azure/logger': 1.4.0(supports-color@10.2.2)
+      '@azure/core-util': 1.14.0(supports-color@11.0.0)
+      '@azure/keyvault-common': 2.1.1(supports-color@11.0.0)
+      '@azure/logger': 1.4.0(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
     optional: true
 
-  '@azure/logger@1.4.0(supports-color@10.2.2)':
+  '@azure/logger@1.4.0(supports-color@11.0.0)':
     dependencies:
-      '@typespec/ts-http-runtime': 0.3.11(supports-color@10.2.2)
+      '@typespec/ts-http-runtime': 0.3.11(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
@@ -7197,17 +7197,17 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@eslint-community/eslint-utils@4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))':
+  '@eslint-community/eslint-utils@4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))':
     dependencies:
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       eslint-visitor-keys: 3.4.3
 
   '@eslint-community/regexpp@4.12.3': {}
 
-  '@eslint/config-array@0.23.7(supports-color@10.2.2)':
+  '@eslint/config-array@0.23.7(supports-color@11.0.0)':
     dependencies:
       '@eslint/object-schema': 3.0.5
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       minimatch: 11.0.9
     transitivePeerDependencies:
       - supports-color
@@ -7220,9 +7220,9 @@ snapshots:
     dependencies:
       '@types/json-schema': 7.0.15
 
-  '@eslint/js@10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))':
+  '@eslint/js@10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))':
     optionalDependencies:
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
 
   '@eslint/object-schema@3.0.5': {}
 
@@ -7459,9 +7459,9 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@kwsites/file-exists@1.1.1(supports-color@10.2.2)':
+  '@kwsites/file-exists@1.1.1(supports-color@11.0.0)':
     dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -7497,7 +7497,7 @@ snapshots:
   '@libsql/isomorphic-ws@0.1.5':
     dependencies:
       '@types/ws': 8.18.2
-      ws: 8.23.0
+      ws: 8.23.3
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -7576,19 +7576,19 @@ snapshots:
       '@opentelemetry/otlp-exporter-base': 0.301.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/otlp-transformer': 0.301.2(@opentelemetry/api@1.10.0)
 
-  '@opentelemetry/instrumentation-runtime-node@0.38.0(@opentelemetry/api@1.10.0)(supports-color@10.2.2)':
+  '@opentelemetry/instrumentation-runtime-node@0.38.0(@opentelemetry/api@1.10.0)(supports-color@11.0.0)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/core': 3.1.1(@opentelemetry/api@1.10.0)
-      '@opentelemetry/instrumentation': 0.301.2(@opentelemetry/api@1.10.0)(supports-color@10.2.2)
+      '@opentelemetry/instrumentation': 0.301.2(@opentelemetry/api@1.10.0)(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
 
-  '@opentelemetry/instrumentation@0.301.2(@opentelemetry/api@1.10.0)(supports-color@10.2.2)':
+  '@opentelemetry/instrumentation@0.301.2(@opentelemetry/api@1.10.0)(supports-color@11.0.0)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       import-in-the-middle: 3.6.0
-      require-in-the-middle: 8.0.1(supports-color@10.2.2)
+      require-in-the-middle: 8.0.1(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -8093,9 +8093,9 @@ snapshots:
   '@tediousjs/connection-string@0.5.0':
     optional: true
 
-  '@testcontainers/postgresql@12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)':
+  '@testcontainers/postgresql@12.2.3(bare-buffer@3.7.3)(supports-color@11.0.0)':
     dependencies:
-      testcontainers: 12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2)
+      testcontainers: 12.2.3(bare-buffer@3.7.3)(supports-color@11.0.0)
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -8209,11 +8209,11 @@ snapshots:
 
   '@types/ms@2.1.0': {}
 
-  '@types/mssql@9.1.11(supports-color@10.2.2)':
+  '@types/mssql@9.1.11(supports-color@11.0.0)':
     dependencies:
       '@types/node': 26.6.12
       tarn: 3.1.2
-      tedious: 20.4.0(supports-color@10.2.2)
+      tedious: 20.4.0(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
     optional: true
@@ -8259,15 +8259,15 @@ snapshots:
     dependencies:
       '@types/node': 26.6.12
 
-  '@typescript-eslint/eslint-plugin@8.76.0(@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)':
+  '@typescript-eslint/eslint-plugin@8.76.0(@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)':
     dependencies:
       '@eslint-community/regexpp': 4.12.3
-      '@typescript-eslint/parser': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+      '@typescript-eslint/parser': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       '@typescript-eslint/scope-manager': 8.76.0
-      '@typescript-eslint/type-utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
-      '@typescript-eslint/utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+      '@typescript-eslint/type-utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
+      '@typescript-eslint/utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
       '@typescript-eslint/visitor-keys': 8.76.0
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       ignore: 7.0.16
       natural-compare: 1.4.0
       ts-api-utils: 2.5.0(@typescript/typescript6@6.0.2)
@@ -8277,25 +8277,25 @@ snapshots:
       - supports-color
       - tsrs
 
-  '@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)':
+  '@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)':
     dependencies:
       '@typescript-eslint/scope-manager': 8.76.0
       '@typescript-eslint/types': 8.76.0
-      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@11.0.0)
       '@typescript-eslint/visitor-keys': 8.76.0
-      debug: 4.4.3(supports-color@10.2.2)
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - '@typescript/native'
       - supports-color
       - tsrs
 
-  '@typescript-eslint/project-service@8.76.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@typescript-eslint/project-service@8.76.0(@typescript/typescript6@6.0.2)(supports-color@11.0.0)':
     dependencies:
       '@typescript-eslint/tsconfig-utils': 8.76.0(@typescript/typescript6@6.0.2)
       '@typescript-eslint/types': 8.76.0
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - supports-color
@@ -8309,13 +8309,13 @@ snapshots:
     dependencies:
       typescript: '@typescript/typescript6@6.0.2'
 
-  '@typescript-eslint/type-utils@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)':
+  '@typescript-eslint/type-utils@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)':
     dependencies:
       '@typescript-eslint/types': 8.76.0
-      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@typescript-eslint/utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
-      debug: 4.4.3(supports-color@10.2.2)
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@11.0.0)
+      '@typescript-eslint/utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
+      debug: 4.4.3(supports-color@11.0.0)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       ts-api-utils: 2.5.0(@typescript/typescript6@6.0.2)
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
@@ -8325,13 +8325,13 @@ snapshots:
 
   '@typescript-eslint/types@8.76.0': {}
 
-  '@typescript-eslint/typescript-estree@8.76.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@typescript-eslint/typescript-estree@8.76.0(@typescript/typescript6@6.0.2)(supports-color@11.0.0)':
     dependencies:
-      '@typescript-eslint/project-service': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+      '@typescript-eslint/project-service': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@11.0.0)
       '@typescript-eslint/tsconfig-utils': 8.76.0(@typescript/typescript6@6.0.2)
       '@typescript-eslint/types': 8.76.0
       '@typescript-eslint/visitor-keys': 8.76.0
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       minimatch: 11.0.9
       semver: 7.8.6
       tinyglobby: 0.2.17
@@ -8340,13 +8340,13 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@typescript-eslint/utils@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)':
+  '@typescript-eslint/utils@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)':
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       '@typescript-eslint/scope-manager': 8.76.0
       '@typescript-eslint/types': 8.76.0
-      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@11.0.0)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - '@typescript/native'
@@ -8422,10 +8422,10 @@ snapshots:
     dependencies:
       '@typescript/old': typescript@6.0.3
 
-  '@typespec/ts-http-runtime@0.3.11(supports-color@10.2.2)':
+  '@typespec/ts-http-runtime@0.3.11(supports-color@11.0.0)':
     dependencies:
-      http-proxy-agent: 7.0.2(supports-color@10.2.2)
-      https-proxy-agent: 7.0.6(supports-color@10.2.2)
+      http-proxy-agent: 7.0.2(supports-color@11.0.0)
+      https-proxy-agent: 7.0.6(supports-color@11.0.0)
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
@@ -8481,9 +8481,9 @@ snapshots:
 
   acorn@8.19.0: {}
 
-  agent-base@6.0.2(supports-color@10.2.2):
+  agent-base@6.0.2(supports-color@11.0.0):
     dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -8573,12 +8573,11 @@ snapshots:
 
   await-lock@3.0.0: {}
 
-  axios@1.21.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2):
+  axios@1.22.0(debug@4.4.3(supports-color@11.0.0))(supports-color@11.0.0):
     dependencies:
-      follow-redirects: 1.16.3(debug@4.4.3(supports-color@10.2.2))
+      follow-redirects: 1.16.3(debug@4.4.3(supports-color@11.0.0))
       form-data: 4.0.6
-      https-proxy-agent: 5.0.1(supports-color@10.2.2)
-      proxy-from-env: 2.1.0
+      https-proxy-agent: 5.0.1(supports-color@11.0.0)
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -8660,11 +8659,11 @@ snapshots:
 
   bn.js@5.2.5: {}
 
-  body-parser@1.20.9(supports-color@10.2.2):
+  body-parser@1.20.9(supports-color@11.0.0):
     dependencies:
       bytes: 3.1.2
       content-type: 1.0.5
-      debug: 2.6.9(supports-color@10.2.2)
+      debug: 2.6.9(supports-color@11.0.0)
       depd: 2.0.0
       destroy: 1.2.0
       http-errors: 2.0.1
@@ -8677,11 +8676,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  body-parser@2.4.0(supports-color@10.2.2):
+  body-parser@2.4.0(supports-color@11.0.0):
     dependencies:
       bytes: 3.1.2
       content-type: 2.1.0
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       http-errors: 2.0.1
       iconv-lite: 0.7.3
       on-finished: 2.4.2
@@ -8827,6 +8826,8 @@ snapshots:
 
   chalk@5.6.2: {}
 
+  chalk@6.0.1: {}
+
   character-entities@2.0.2: {}
 
   chardet@2.2.0: {}
@@ -8890,14 +8891,14 @@ snapshots:
 
   commander@9.5.0: {}
 
-  concurrently@10.0.7:
+  concurrently@10.1.0:
     dependencies:
-      chalk: 5.6.2
+      chalk: 6.0.1
       rxjs: 7.8.2
       shell-quote: 1.12.0
-      supports-color: 10.2.2
+      supports-color: 11.0.0
       tree-kill: 1.2.2
-      yargs: 18.0.0
+      yargs: 18.2.0
 
   console-browserify@1.2.0: {}
 
@@ -8995,17 +8996,17 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  debug@2.6.9(supports-color@10.2.2):
+  debug@2.6.9(supports-color@11.0.0):
     dependencies:
       ms: 2.0.0
     optionalDependencies:
-      supports-color: 10.2.2
+      supports-color: 11.0.0
 
-  debug@4.4.3(supports-color@10.2.2):
+  debug@4.4.3(supports-color@11.0.0):
     dependencies:
       ms: 2.1.3
     optionalDependencies:
-      supports-color: 10.2.2
+      supports-color: 11.0.0
 
   decimal.js@10.6.0: {}
 
@@ -9076,21 +9077,21 @@ snapshots:
     dependencies:
       yaml: 2.9.1
 
-  docker-modem@5.0.7(supports-color@10.2.2):
+  docker-modem@5.0.7(supports-color@11.0.0):
     dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       readable-stream: 3.6.2
       split-ca: 1.0.1
       ssh2: 1.17.0
     transitivePeerDependencies:
       - supports-color
 
-  dockerode@5.0.1(supports-color@10.2.2):
+  dockerode@5.0.1(supports-color@11.0.0):
     dependencies:
       '@balena/dockerignore': 1.0.2
       '@grpc/grpc-js': 1.14.7
       '@grpc/proto-loader': 0.7.15
-      docker-modem: 5.0.7(supports-color@10.2.2)
+      docker-modem: 5.0.7(supports-color@11.0.0)
       protobufjs: 7.6.6
       tar-fs: 2.1.5
     transitivePeerDependencies:
@@ -9104,13 +9105,13 @@ snapshots:
 
   dotenv@18.0.10: {}
 
-  drizzle-orm@1.0.0-rc.6(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/mssql@9.1.11(supports-color@10.2.2))(@types/pg@8.15.6)(mssql@11.0.2(supports-color@10.2.2))(pg@8.23.1)(postgres@4.3.0)(valibot@1.5.0(@typescript/typescript6@6.0.2))(zod@4.6.7):
+  drizzle-orm@1.0.0-rc.6(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/mssql@9.1.11(supports-color@11.0.0))(@types/pg@8.15.6)(mssql@11.0.2(supports-color@11.0.0))(pg@8.23.1)(postgres@4.3.0)(valibot@1.5.0(@typescript/typescript6@6.0.2))(zod@4.6.7):
     optionalDependencies:
       '@libsql/client': 0.18.0
       '@opentelemetry/api': 1.10.0
-      '@types/mssql': 9.1.11(supports-color@10.2.2)
+      '@types/mssql': 9.1.11(supports-color@11.0.0)
       '@types/pg': 8.15.6
-      mssql: 11.0.2(supports-color@10.2.2)
+      mssql: 11.0.2(supports-color@11.0.0)
       pg: 8.23.1
       postgres: 4.3.0
       valibot: 1.5.0(@typescript/typescript6@6.0.2)
@@ -9213,15 +9214,15 @@ snapshots:
 
   escape-string-regexp@4.0.0: {}
 
-  eslint-config-prettier@10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2)):
+  eslint-config-prettier@10.2.0(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0)):
     dependencies:
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
 
-  eslint-plugin-svelte@3.24.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(svelte@5.59.2(@typescript-eslint/types@8.76.0)):
+  eslint-plugin-svelte@3.24.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(svelte@5.59.2(@typescript-eslint/types@8.76.0)):
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       '@jridgewell/sourcemap-codec': 1.6.0
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       esutils: 2.0.3
       globals: 16.5.0
       known-css-properties: 0.37.0
@@ -9251,11 +9252,11 @@ snapshots:
 
   eslint-visitor-keys@5.0.1: {}
 
-  eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2):
+  eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0):
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))
       '@eslint-community/regexpp': 4.12.3
-      '@eslint/config-array': 0.23.7(supports-color@10.2.2)
+      '@eslint/config-array': 0.23.7(supports-color@11.0.0)
       '@eslint/config-helpers': 0.7.0
       '@eslint/core': 1.2.1
       '@eslint/plugin-kit': 0.7.3
@@ -9265,7 +9266,7 @@ snapshots:
       '@types/estree': 1.0.10
       ajv: 6.15.0
       cross-spawn: 7.1.2
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       escape-string-regexp: 4.0.0
       eslint-scope: 9.1.3
       eslint-visitor-keys: 5.0.1
@@ -9361,21 +9362,21 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  express@4.22.3(supports-color@10.2.2):
+  express@4.22.3(supports-color@11.0.0):
     dependencies:
       accepts: 1.3.8
       array-flatten: 1.1.1
-      body-parser: 1.20.9(supports-color@10.2.2)
+      body-parser: 1.20.9(supports-color@11.0.0)
       content-disposition: 0.5.4
       content-type: 1.0.5
       cookie: 0.7.2
       cookie-signature: 1.0.7
-      debug: 2.6.9(supports-color@10.2.2)
+      debug: 2.6.9(supports-color@11.0.0)
       depd: 2.0.0
       encodeurl: 2.0.3
       escape-html: 1.0.3
       etag: 1.8.1
-      finalhandler: 1.3.2(supports-color@10.2.2)
+      finalhandler: 1.3.2(supports-color@11.0.0)
       fresh: 0.5.2
       http-errors: 2.0.1
       merge-descriptors: 1.0.3
@@ -9387,8 +9388,8 @@ snapshots:
       qs: 6.16.2
       range-parser: 1.2.1
       safe-buffer: 5.2.1
-      send: 0.19.2(supports-color@10.2.2)
-      serve-static: 1.16.3(supports-color@10.2.2)
+      send: 0.19.2(supports-color@11.0.0)
+      serve-static: 1.16.3(supports-color@11.0.0)
       setprototypeof: 1.2.0
       statuses: 2.0.2
       type-is: 1.6.18
@@ -9397,20 +9398,20 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  express@5.3.0(supports-color@10.2.2):
+  express@5.3.0(supports-color@11.0.0):
     dependencies:
       accepts: 2.0.0
-      body-parser: 2.4.0(supports-color@10.2.2)
+      body-parser: 2.4.0(supports-color@11.0.0)
       content-disposition: 2.0.1
       content-type: 2.1.0
       cookie: 0.7.2
       cookie-signature: 1.2.2
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       depd: 2.0.0
       encodeurl: 2.0.3
       escape-html: 1.0.3
       etag: 1.8.1
-      finalhandler: 2.1.1(supports-color@10.2.2)
+      finalhandler: 2.1.1(supports-color@11.0.0)
       fresh: 2.0.0
       http-errors: 2.0.1
       merge-descriptors: 2.0.0
@@ -9421,9 +9422,9 @@ snapshots:
       proxy-addr: 2.0.8
       qs: 6.17.1
       range-parser: 1.3.0
-      router: 2.3.0(supports-color@10.2.2)
-      send: 1.2.1(supports-color@10.2.2)
-      serve-static: 2.2.1(supports-color@10.2.2)
+      router: 2.3.0(supports-color@11.0.0)
+      send: 1.2.1(supports-color@11.0.0)
+      serve-static: 2.2.1(supports-color@11.0.0)
       statuses: 2.0.2
       type-is: 2.1.0
       vary: 1.1.2
@@ -9482,9 +9483,9 @@ snapshots:
     dependencies:
       to-regex-range: 5.0.1
 
-  finalhandler@1.3.2(supports-color@10.2.2):
+  finalhandler@1.3.2(supports-color@11.0.0):
     dependencies:
-      debug: 2.6.9(supports-color@10.2.2)
+      debug: 2.6.9(supports-color@11.0.0)
       encodeurl: 2.0.3
       escape-html: 1.0.3
       on-finished: 2.4.2
@@ -9494,9 +9495,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  finalhandler@2.1.1(supports-color@10.2.2):
+  finalhandler@2.1.1(supports-color@11.0.0):
     dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       encodeurl: 2.0.3
       escape-html: 1.0.3
       on-finished: 2.4.2
@@ -9520,9 +9521,9 @@ snapshots:
 
   flru@1.0.2: {}
 
-  follow-redirects@1.16.3(debug@4.4.3(supports-color@10.2.2)):
+  follow-redirects@1.16.3(debug@4.4.3(supports-color@11.0.0)):
     optionalDependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
 
   for-each@0.3.5:
     dependencies:
@@ -9676,27 +9677,27 @@ snapshots:
       statuses: 2.0.2
       toidentifier: 1.0.1
 
-  http-proxy-agent@7.0.2(supports-color@10.2.2):
+  http-proxy-agent@7.0.2(supports-color@11.0.0):
     dependencies:
       agent-base: 7.1.4
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
     optional: true
 
   https-browserify@1.0.0: {}
 
-  https-proxy-agent@5.0.1(supports-color@10.2.2):
+  https-proxy-agent@5.0.1(supports-color@11.0.0):
     dependencies:
-      agent-base: 6.0.2(supports-color@10.2.2)
-      debug: 4.4.3(supports-color@10.2.2)
+      agent-base: 6.0.2(supports-color@11.0.0)
+      debug: 4.4.3(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
 
-  https-proxy-agent@7.0.6(supports-color@10.2.2):
+  https-proxy-agent@7.0.6(supports-color@11.0.0):
     dependencies:
       agent-base: 7.1.4
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
     optional: true
@@ -9738,10 +9739,10 @@ snapshots:
 
   inherits@2.0.4: {}
 
-  ioredis@6.2.0(supports-color@10.2.2):
+  ioredis@6.2.0(supports-color@11.0.0):
     dependencies:
       '@ioredis/commands': 2.4.0
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       denque: 2.1.0
       redis-errors: 1.2.0
       standard-as-callback: 2.1.0
@@ -10124,14 +10125,14 @@ snapshots:
 
   ms@2.1.3: {}
 
-  mssql@11.0.2(supports-color@10.2.2):
+  mssql@11.0.2(supports-color@11.0.0):
     dependencies:
       '@tediousjs/connection-string': 0.5.0
       commander: 11.1.0
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       rfdc: 1.4.1
       tarn: 3.1.2
-      tedious: 18.6.2(supports-color@10.2.2)
+      tedious: 18.6.2(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
     optional: true
@@ -10522,9 +10523,9 @@ snapshots:
       retry: 0.12.0
       signal-exit: 3.0.7
 
-  properties-reader@3.0.1(supports-color@10.2.2):
+  properties-reader@3.0.1(supports-color@11.0.0):
     dependencies:
-      '@kwsites/file-exists': 1.1.1(supports-color@10.2.2)
+      '@kwsites/file-exists': 1.1.1(supports-color@11.0.0)
       mkdirp: 3.0.1
     transitivePeerDependencies:
       - supports-color
@@ -10547,8 +10548,6 @@ snapshots:
     dependencies:
       forwarded: 0.2.0
       ipaddr.js: 1.9.1
-
-  proxy-from-env@2.1.0: {}
 
   public-encrypt@4.0.3:
     dependencies:
@@ -10678,9 +10677,9 @@ snapshots:
 
   require-from-string@2.0.2: {}
 
-  require-in-the-middle@8.0.1(supports-color@10.2.2):
+  require-in-the-middle@8.0.1(supports-color@11.0.0):
     dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       module-details-from-path: 1.0.4
     transitivePeerDependencies:
       - supports-color
@@ -10728,9 +10727,9 @@ snapshots:
       '@rolldown/binding-win32-arm64-msvc': 1.5.1
       '@rolldown/binding-win32-x64-msvc': 1.5.1
 
-  router@2.3.0(supports-color@10.2.2):
+  router@2.3.0(supports-color@11.0.0):
     dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       depd: 2.0.0
       is-promise: 4.0.0
       parseurl: 1.3.3
@@ -10773,9 +10772,9 @@ snapshots:
 
   semver@7.8.6: {}
 
-  send@0.19.2(supports-color@10.2.2):
+  send@0.19.2(supports-color@11.0.0):
     dependencies:
-      debug: 2.6.9(supports-color@10.2.2)
+      debug: 2.6.9(supports-color@11.0.0)
       depd: 2.0.0
       destroy: 1.2.0
       encodeurl: 2.0.3
@@ -10791,9 +10790,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  send@1.2.1(supports-color@10.2.2):
+  send@1.2.1(supports-color@11.0.0):
     dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       encodeurl: 2.0.3
       escape-html: 1.0.3
       etag: 1.8.1
@@ -10809,21 +10808,21 @@ snapshots:
 
   sentry@0.50.0: {}
 
-  serve-static@1.16.3(supports-color@10.2.2):
+  serve-static@1.16.3(supports-color@11.0.0):
     dependencies:
       encodeurl: 2.0.3
       escape-html: 1.0.3
       parseurl: 1.3.3
-      send: 0.19.2(supports-color@10.2.2)
+      send: 0.19.2(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
 
-  serve-static@2.2.1(supports-color@10.2.2):
+  serve-static@2.2.1(supports-color@11.0.0):
     dependencies:
       encodeurl: 2.0.3
       escape-html: 1.0.3
       parseurl: 1.3.3
-      send: 1.2.1(supports-color@10.2.2)
+      send: 1.2.1(supports-color@11.0.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -10952,6 +10951,11 @@ snapshots:
       get-east-asian-width: 1.7.0
       strip-ansi: 7.2.0
 
+  string-width@8.3.0:
+    dependencies:
+      get-east-asian-width: 1.7.0
+      strip-ansi: 7.2.0
+
   string_decoder@1.1.1:
     dependencies:
       safe-buffer: 5.1.2
@@ -10980,7 +10984,7 @@ snapshots:
 
   structured-headers@2.1.1: {}
 
-  supports-color@10.2.2: {}
+  supports-color@11.0.0: {}
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
@@ -11079,11 +11083,11 @@ snapshots:
   tarn@3.1.2:
     optional: true
 
-  tedious@18.6.2(supports-color@10.2.2):
+  tedious@18.6.2(supports-color@11.0.0):
     dependencies:
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
-      '@azure/identity': 4.14.1(supports-color@10.2.2)
-      '@azure/keyvault-keys': 4.10.2(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
+      '@azure/identity': 4.14.1(supports-color@11.0.0)
+      '@azure/keyvault-keys': 4.10.2(supports-color@11.0.0)
       '@js-joda/core': 5.7.0
       '@types/node': 26.6.12
       bl: 6.1.6
@@ -11095,11 +11099,11 @@ snapshots:
       - supports-color
     optional: true
 
-  tedious@20.4.0(supports-color@10.2.2):
+  tedious@20.4.0(supports-color@11.0.0):
     dependencies:
-      '@azure/core-auth': 1.11.0(supports-color@10.2.2)
-      '@azure/identity': 4.14.1(supports-color@10.2.2)
-      '@azure/keyvault-keys': 4.10.2(supports-color@10.2.2)
+      '@azure/core-auth': 1.11.0(supports-color@11.0.0)
+      '@azure/identity': 4.14.1(supports-color@11.0.0)
+      '@azure/keyvault-keys': 4.10.2(supports-color@11.0.0)
       '@js-joda/core': 6.3.2
       '@types/node': 26.6.12
       bl: 6.1.6
@@ -11117,18 +11121,18 @@ snapshots:
       - bare-abort-controller
       - react-native-b4a
 
-  testcontainers@12.2.3(bare-buffer@3.7.3)(supports-color@10.2.2):
+  testcontainers@12.2.3(bare-buffer@3.7.3)(supports-color@11.0.0):
     dependencies:
       '@balena/dockerignore': 1.0.2
       '@types/dockerode': 4.0.2
       async-lock: 1.5.0
       byline: 5.0.0
-      debug: 4.4.3(supports-color@10.2.2)
+      debug: 4.4.3(supports-color@11.0.0)
       docker-compose: 1.5.0
-      dockerode: 5.0.1(supports-color@10.2.2)
+      dockerode: 5.0.1(supports-color@11.0.0)
       get-port: 5.1.1
       proper-lockfile: 4.1.2
-      properties-reader: 3.0.1(supports-color@10.2.2)
+      properties-reader: 3.0.1(supports-color@11.0.0)
       ssh2: 1.17.0
       tar-fs: 3.1.4(bare-buffer@3.7.3)
       tar-stream: 3.3.0(bare-buffer@3.7.3)
@@ -11258,13 +11262,13 @@ snapshots:
       tunnel: 0.0.6
       underscore: 1.13.8
 
-  typescript-eslint@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2):
+  typescript-eslint@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0):
     dependencies:
-      '@typescript-eslint/eslint-plugin': 8.76.0(@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
-      '@typescript-eslint/parser': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
-      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@typescript-eslint/utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
+      '@typescript-eslint/eslint-plugin': 8.76.0(@typescript-eslint/parser@8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
+      '@typescript-eslint/parser': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
+      '@typescript-eslint/typescript-estree': 8.76.0(@typescript/typescript6@6.0.2)(supports-color@11.0.0)
+      '@typescript-eslint/utils': 8.76.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - '@typescript/native'
@@ -11309,8 +11313,6 @@ snapshots:
   undici@6.29.1: {}
 
   undici@7.30.2: {}
-
-  undici@8.13.1: {}
 
   undici@8.14.1: {}
 
@@ -11475,7 +11477,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.23.0: {}
+  ws@8.23.3: {}
 
   wsl-utils@1.0.1:
     dependencies:
@@ -11509,12 +11511,12 @@ snapshots:
       y18n: 5.0.8
       yargs-parser: 21.1.1
 
-  yargs@18.0.0:
+  yargs@18.2.0:
     dependencies:
       cliui: 9.0.1
       escalade: 3.2.0
       get-caller-file: 2.0.5
-      string-width: 7.2.0
+      string-width: 8.3.0
       y18n: 5.0.8
       yargs-parser: 22.0.0
 
