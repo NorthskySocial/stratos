@@ -37,7 +37,7 @@ describe('createXrpcHandler error passthrough', () => {
     expect(logger.error).not.toHaveBeenCalled()
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ did: ASUKA_DID }),
-      'token expired',
+      'xrpc request rejected',
     )
   })
 
