@@ -14,7 +14,7 @@ function deps(enrollment: unknown) {
     // Enrollment is closed, so an unenrolled DID is denied rather than
     // auto-enrolled; this isolates the active check.
     config: { open: false, allowList: [] } as never,
-    logger: { warn: vi.fn(), error: vi.fn() } as never,
+    logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } as never,
   }
 }
 
@@ -74,6 +74,31 @@ describe('verifyEnrolled', () => {
 
     await expect(
       verifyEnrolled('did:plc:usagi', openDeps),
+    ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+  })
+
+  it('logs the DID and reason when policy denies an unenrolled member', async () => {
+    const info = vi.fn()
+    const policyDeps = {
+      ...deps(null),
+      logger: { warn: vi.fn(), info, error: vi.fn() } as never,
+    }
+
+    await expect(
+      verifyEnrolled('did:plc:usagi', policyDeps),
+    ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+
+    expect(info).toHaveBeenCalledWith(
+      { did: 'did:plc:usagi', reason: expect.any(String) },
+      'request denied: enrollment policy',
+    )
+  })
+
+  it('denies an unenrolled member when no logger is configured', async () => {
+    const quietDeps = { ...deps(null), logger: undefined }
+
+    await expect(
+      verifyEnrolled('did:plc:usagi', quietDeps),
     ).rejects.toBeInstanceOf(EnrollmentDeniedError)
   })
 })

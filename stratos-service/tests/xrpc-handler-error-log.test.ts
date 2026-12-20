@@ -31,4 +31,29 @@ describe('createXrpcHandler error logging', () => {
       'User is not enrolled',
     )
   })
+
+  it('rethrows the original XRPC error when no logger is configured', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const thrown = new InvalidRequestError(
+      'User is not enrolled',
+      'NotEnrolled',
+    )
+    const handler = createXrpcHandler(
+      {} as AppContext,
+      'zone.stratos.repo.createRecord',
+      {
+        handler: async () => {
+          throw thrown
+        },
+      },
+    )
+
+    await expect(
+      handler({
+        auth: { credentials: { did: SPIKE_DID } },
+        input: { body: {} },
+        req: {},
+      } as never),
+    ).rejects.toBe(thrown)
+  })
 })
