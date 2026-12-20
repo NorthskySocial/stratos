@@ -199,6 +199,10 @@ export const handleRoomPost = (
           ? await config.enrollmentStore.getBoundaries(did)
           : []
       if (!memberBoundaries.includes(room.boundary)) {
+        config.logger?.info(
+          { did, code: 'RoomMembershipRequired' },
+          'room post refused',
+        )
         res.status(403).json({
           error: 'RoomMembershipRequired',
           message: 'Join this room before posting',
@@ -250,6 +254,10 @@ export const handleRoomPostDelete = (
         return
       }
       if (request.uri.hostname !== did) {
+        config.logger?.info(
+          { did, code: 'PostOwnershipRequired' },
+          'room post deletion refused',
+        )
         res.status(403).json({
           error: 'PostOwnershipRequired',
           message: 'You can only delete your own room posts',

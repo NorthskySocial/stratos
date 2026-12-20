@@ -28,7 +28,7 @@ describe('createXrpcHandler error logging', () => {
 
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ did: SPIKE_DID, code: 'NotEnrolled' }),
-      'User is not enrolled',
+      'xrpc request rejected',
     )
   })
 

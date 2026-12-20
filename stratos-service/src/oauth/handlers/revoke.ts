@@ -93,6 +93,10 @@ export const handleRevoke = (
       // Check if enrolled
       const revocable = checkRevocable(await enrollmentStore.getEnrollment(did))
       if ('refusal' in revocable) {
+        logger?.info(
+          { did, code: revocable.refusal.body.error },
+          'revoke refused',
+        )
         return res.status(revocable.refusal.status).json(revocable.refusal.body)
       }
       // A write still running would otherwise land after the delete below and
@@ -106,6 +110,10 @@ export const handleRevoke = (
       const final = await unenrollIfRevocable(config, did)
       if ('refusal' in final) {
         await republishEnrollmentRecord(config, did)
+        logger?.info(
+          { did, code: final.refusal.body.error },
+          'revoke refused after recheck',
+        )
         return res.status(final.refusal.status).json(final.refusal.body)
       }
 

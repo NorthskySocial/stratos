@@ -90,7 +90,7 @@ describe('verifyEnrolled', () => {
 
     expect(info).toHaveBeenCalledWith(
       { did: 'did:plc:usagi', reason: expect.any(String) },
-      'request denied: enrollment policy',
+      'enrollment policy denied account',
     )
   })
 
@@ -100,5 +100,32 @@ describe('verifyEnrolled', () => {
     await expect(
       verifyEnrolled('did:plc:usagi', quietDeps),
     ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+  })
+
+  it('reports a failed DID resolution as a failed check, not a policy denial', async () => {
+    const info = vi.fn()
+    const warn = vi.fn()
+    const failedResolution = {
+      ...deps(null),
+      idResolver: {
+        did: { resolve: vi.fn().mockRejectedValue(new Error('plc down')) },
+      } as never,
+      config: {
+        open: false,
+        allowList: [],
+        allowedPdsEndpoints: ['x'],
+      } as never,
+      logger: { warn, info, error: vi.fn() } as never,
+    }
+
+    await expect(
+      verifyEnrolled('did:plc:usagi', failedResolution),
+    ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+
+    expect(warn).toHaveBeenCalledWith(
+      { did: 'did:plc:usagi', reason: 'VerificationFailed' },
+      'enrollment eligibility check failed',
+    )
+    expect(info).not.toHaveBeenCalled()
   })
 })

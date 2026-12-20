@@ -93,7 +93,7 @@ function handleRequestError(
     const xrpcError = err as { error?: string; message?: string }
     ctx.logger?.warn(
       { requestId, method, did, code: xrpcError.error, durationMs },
-      xrpcError.message,
+      'xrpc request rejected',
     )
     throw err
   }

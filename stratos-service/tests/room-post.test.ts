@@ -468,4 +468,49 @@ describe('server-approved room posts', () => {
       'room post rejected',
     )
   })
+
+  it('logs the DID when a non-member is refused a room post', async () => {
+    const config = createConfig()
+    const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
+    ;(config as { logger: unknown }).logger = logger
+    vi.mocked(config.enrollmentStore.getEnrollment).mockResolvedValue(null)
+    const response = createResponse()
+
+    await handleRoomPost(config, vi.fn().mockResolvedValue('did:plc:ritsuko'))(
+      { body: { roomId: 'nerv-hq', text: 'Checking in.' } } as never,
+      response as never,
+    )
+
+    expect(response.status).toHaveBeenCalledWith(403)
+    expect(logger.info).toHaveBeenCalledWith(
+      { did: 'did:plc:ritsuko', code: 'RoomMembershipRequired' },
+      'room post refused',
+    )
+  })
+
+  it('logs the DID when a member deletes another actor room post', async () => {
+    const config = createConfig()
+    const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
+    ;(config as { logger: unknown }).logger = logger
+    const response = createResponse()
+
+    await handleRoomPostDelete(
+      config,
+      vi.fn().mockResolvedValue('did:plc:ritsuko'),
+    )(
+      {
+        body: {
+          uri: 'at://did:plc:gendo/zone.stratos.feed.post/1',
+          cid: 'bafy-gendo',
+        },
+      } as never,
+      response as never,
+    )
+
+    expect(response.status).toHaveBeenCalledWith(403)
+    expect(logger.info).toHaveBeenCalledWith(
+      { did: 'did:plc:ritsuko', code: 'PostOwnershipRequired' },
+      'room post deletion refused',
+    )
+  })
 })

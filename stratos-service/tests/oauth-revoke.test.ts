@@ -131,4 +131,19 @@ describe('OAuth Revoke Handler', () => {
       'revoke failed',
     )
   })
+
+  it('logs the DID when revoking is refused for an unenrolled user', async () => {
+    authenticateRequest.mockResolvedValue('did:plc:ed')
+    mockEnrollmentStore.getEnrollment.mockResolvedValue(null)
+
+    await handler(
+      {} as any,
+      { status: vi.fn().mockReturnThis(), json: vi.fn() } as any,
+    )
+
+    expect(mockLogger.info).toHaveBeenCalledWith(
+      { did: 'did:plc:ed', code: 'NotFound' },
+      'revoke refused',
+    )
+  })
 })
