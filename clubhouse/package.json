@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@atproto/oauth-client-browser": "^0.5.19",
+    "@atproto/oauth-client-browser": "^0.5.22",
     "@northskysocial/stratos-browser": "workspace:*",
     "@northskysocial/stratos-client": "workspace:*",
     "@sentry/svelte": "^11.19.0",

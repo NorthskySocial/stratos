@@ -56,7 +56,7 @@
   "devDependencies": {
     "@atcute/mst": "^1.1.1",
     "@atproto/crypto": "^0.5.8",
-    "@atproto/lexicon": "^0.7.22",
+    "@atproto/lexicon": "^0.7.25",
     "@northskysocial/stratos-core": "workspace:*",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
