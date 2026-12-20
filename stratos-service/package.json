@@ -26,7 +26,7 @@
   "dependencies": {
     "@atcute/atproto": "^4.0.5",
     "@atcute/cbor": "^2.3.8",
-    "@atcute/car": "^6.1.1",
+    "@atcute/car": "^6.2.0",
     "@atcute/cid": "^2.5.0",
     "@atcute/client": "^5.1.2",
     "@atcute/mst": "^1.1.1",
