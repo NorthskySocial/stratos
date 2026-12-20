@@ -1,0 +1,180 @@
+# Major updates are never proposed. Security updates do not use the update-types rules.
+# A 0.x minor is a breaking npm update, so 0.x npm packages also ignore minor updates.
+# Cargo needs no such rule: Dependabot treats a 0.x minor as a major update there.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 15
+    groups:
+      atproto:
+        patterns: ['@atproto/*', '@atproto-labs/*']
+      atcute:
+        patterns: ['@atcute/*']
+      opentelemetry:
+        patterns: ['@opentelemetry/*']
+      sentry:
+        patterns: ['@sentry/*']
+      frontend:
+        patterns:
+          - 'svelte'
+          - 'svelte-*'
+          - '@sveltejs/*'
+          - '@tsconfig/svelte'
+          - 'vite'
+          - 'vite-plugin-*'
+          - 'tailwindcss'
+          - '@tailwindcss/*'
+      lint:
+        patterns:
+          - 'eslint'
+          - 'eslint-*'
+          - '@eslint/*'
+          - 'typescript-eslint'
+          - '@typescript-eslint/*'
+          - 'prettier'
+          - 'globals'
+      test:
+        patterns:
+          - 'vitest'
+          - 'vitest-*'
+          - '@vitest/*'
+          - '@stryker-mutator/*'
+          - '@testing-library/*'
+          - '@playwright/test'
+          - '@testcontainers/*'
+          - 'testcontainers'
+          - 'fast-check'
+          - 'jsdom'
+      typescript:
+        patterns: ['typescript', 'typescript-7', 'tsx', 'tsc-alias']
+      types:
+        patterns: ['@types/*']
+      web-server:
+        patterns: ['express', 'cors', 'cookie-parser', 'jsonwebtoken', 'jose']
+      storage:
+        patterns: ['@libsql/client', 'drizzle-orm', 'postgres', 'ioredis']
+      ipld:
+        patterns: ['multiformats', '@ipld/*']
+      data-formats:
+        patterns: ['zod', 'yaml', 'structured-headers']
+      logging:
+        patterns: ['pino*']
+      # Catch-all: must stay last, because a dependency joins the first group it matches.
+      misc:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@atproto/*'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: '@atproto-labs/*'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: '@opentelemetry/exporter-*'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: '@opentelemetry/instrumentation-*'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: '@libsql/client'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: 'vite-plugin-node-polyfills'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: 'vitest-dom'
+        update-types: ['version-update:semver-minor']
+      # Spaces alpha pins move by hand, with the lexicons that match them.
+      - dependency-name: '@atproto/space'
+      - dependency-name: '@atproto/oauth-scopes'
+      # The root pins a spaces alpha build of crypto; the packages use the stable line.
+      - dependency-name: '@atproto/crypto'
+      # webapp/scripts/e2e-docker.sh pins the Playwright container to this version.
+      # Move both together: the package and the browsers must match.
+      - dependency-name: '@playwright/test'
+      # drizzle-orm is pinned to a release candidate; move between candidates by hand.
+      - dependency-name: 'drizzle-orm'
+
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: weekly
+    groups:
+      docs:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      opentelemetry:
+        patterns: ['opentelemetry*']
+      rustcrypto:
+        patterns: ['p256', 'k256', 'sha2', 'hmac', 'hkdf', 'zeroize']
+      serde:
+        patterns: ['serde*']
+      web:
+        patterns: ['axum*', 'tower*', 'http-body-util', 'url', 'sfv']
+      clients:
+        patterns: ['reqwest', 'tokio-tungstenite']
+      runtime:
+        patterns: ['tokio', 'futures-util', 'async-trait', 'libc']
+      ipld:
+        patterns: ['cid', 'multihash']
+      misc:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /clubhouse
+      - /webapp
+      - /stratos-feedgen-ng
+    # test/spaces-alignment/atmosphere is a pinned reference stack; its images move by hand.
+    # The docker ecosystem also reads YAML for image keys. Compose files belong to the entry below.
+    exclude-paths:
+      - '*compose*.y*ml'
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ['*']
+        group-by: dependency-name
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /webapp
+      - /test
+    schedule:
+      interval: weekly
+    groups:
+      compose-images:
+        patterns: ['*']
+        group-by: dependency-name
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      # The test PDS is pinned to one spaces alpha build; a digest bump changes the build under test.
+      - dependency-name: 'ghcr.io/bluesky-social/atproto'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
