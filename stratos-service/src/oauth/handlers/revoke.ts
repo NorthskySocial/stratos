@@ -85,8 +85,9 @@ export const handleRevoke = (
   const { oauthClient, enrollmentStore, logger } = config
 
   return async (req: express.Request, res: express.Response) => {
+    let did: string | null | undefined
     try {
-      const did = await authenticateRequest(req, res)
+      did = await authenticateRequest(req, res)
       if (!did) return
 
       // Check if enrolled
@@ -129,7 +130,7 @@ export const handleRevoke = (
       })
     } catch (err) {
       logger?.error(
-        { err: err instanceof Error ? err.message : String(err) },
+        { did, err: err instanceof Error ? err.message : String(err) },
         'revoke failed',
       )
       res.status(500).json({

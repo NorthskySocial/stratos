@@ -11,8 +11,9 @@ export const handleStatus = (
   const { enrollmentStore, logger } = config
 
   return async (req: express.Request, res: express.Response) => {
+    let did: string | null | undefined
     try {
-      const did = await authenticateRequest(req, res)
+      did = await authenticateRequest(req, res)
       if (!did) return
 
       // Check enrollment status
@@ -34,7 +35,7 @@ export const handleStatus = (
       })
     } catch (err) {
       logger?.error(
-        { err: err instanceof Error ? err.message : String(err) },
+        { did, err: err instanceof Error ? err.message : String(err) },
         'status check failed',
       )
       res.status(500).json({

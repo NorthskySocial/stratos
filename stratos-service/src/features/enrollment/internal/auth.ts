@@ -53,6 +53,10 @@ export async function verifyEnrolled(
   } catch (err) {
     // DID is not allowed, or enrollment is closed
     if (err instanceof EnrollmentDeniedError) {
+      deps.logger?.info(
+        { did, reason: err.reason },
+        'request denied: enrollment policy',
+      )
       throw err
     }
     deps.logger?.error({ err, did }, 'failed to verify enrollment eligibility')

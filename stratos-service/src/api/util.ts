@@ -90,6 +90,11 @@ function handleRequestError(
   // Handle XRPC errors by name if instanceof fails (common in monorepos/test envs)
   const errName = err?.constructor?.name
   if (errName === 'InvalidRequestError' || errName === 'AuthRequiredError') {
+    const xrpcError = err as { error?: string; message?: string }
+    ctx.logger?.warn(
+      { requestId, method, did, code: xrpcError.error, durationMs },
+      xrpcError.message,
+    )
     throw err
   }
 

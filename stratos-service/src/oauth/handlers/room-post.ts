@@ -115,7 +115,12 @@ function safeRoomPostMessage(category: string, status: number): string {
   )
 }
 
-function sendRoomPostWriteError(res: express.Response, err: unknown): boolean {
+function sendRoomPostWriteError(
+  res: express.Response,
+  err: unknown,
+  did: string | null | undefined,
+  logger: OAuthRoutesConfig['logger'],
+): boolean {
   if (err instanceof XRPCError) {
     const retryAfter = (err as { retryAfter?: unknown }).retryAfter
     if (typeof retryAfter === 'number') {
@@ -123,6 +128,7 @@ function sendRoomPostWriteError(res: express.Response, err: unknown): boolean {
     }
     const status = err.statusCode
     const error = safeErrorCategory(err.customErrorName, 'RoomPostRejected')
+    logger?.warn({ did, status, code: error }, 'room post rejected')
     res.status(status).json({
       error,
       message: safeRoomPostMessage(error, status),
@@ -132,6 +138,7 @@ function sendRoomPostWriteError(res: express.Response, err: unknown): boolean {
 
   if (err instanceof StratosError) {
     const error = safeErrorCategory(err.code, 'RoomPostRejected')
+    logger?.warn({ did, status: 400, code: error }, 'room post rejected')
     res.status(400).json({
       error,
       message: safeRoomPostMessage(error, 400),
@@ -154,9 +161,10 @@ export const handleRoomPost = (
   ) => Promise<string | null>,
 ) => {
   return async (req: express.Request, res: express.Response) => {
+    let did: string | null | undefined
     try {
       await config.refreshBoundaryConfiguration?.()
-      const did = await authenticateRequest(req, res)
+      did = await authenticateRequest(req, res)
       if (!did) return
 
       const request = parseRoomPostRequest(req.body)
@@ -206,9 +214,9 @@ export const handleRoomPost = (
       })
       res.status(201).json(result)
     } catch (err) {
-      if (sendRoomPostWriteError(res, err)) return
+      if (sendRoomPostWriteError(res, err, did, config.logger)) return
       config.logger?.error(
-        { err: err instanceof Error ? err.message : String(err) },
+        { did, err: err instanceof Error ? err.message : String(err) },
         'room post failed',
       )
       res.status(500).json({
@@ -228,8 +236,9 @@ export const handleRoomPostDelete = (
   ) => Promise<string | null>,
 ) => {
   return async (req: express.Request, res: express.Response) => {
+    let did: string | null | undefined
     try {
-      const did = await authenticateRequest(req, res)
+      did = await authenticateRequest(req, res)
       if (!did) return
 
       const request = parseRoomPostDeleteRequest(req.body)
@@ -255,9 +264,9 @@ export const handleRoomPostDelete = (
       })
       res.status(200).json({})
     } catch (err) {
-      if (sendRoomPostWriteError(res, err)) return
+      if (sendRoomPostWriteError(res, err, did, config.logger)) return
       config.logger?.error(
-        { err: err instanceof Error ? err.message : String(err) },
+        { did, err: err instanceof Error ? err.message : String(err) },
         'room post deletion failed',
       )
       res.status(500).json({
