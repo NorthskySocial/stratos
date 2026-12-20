@@ -105,7 +105,7 @@ describe('handleStatus', () => {
     await handler(req, res)
 
     expect(mockLogger.error).toHaveBeenCalledWith(
-      { err: 'Database connection failed' },
+      { did, err: 'Database connection failed' },
       'status check failed',
     )
     expect(res.status).toHaveBeenCalledWith(500)
@@ -128,7 +128,7 @@ describe('handleStatus', () => {
     await handler(req, res)
 
     expect(mockLogger.error).toHaveBeenCalledWith(
-      { err: 'Something went wrong' },
+      { did, err: 'Something went wrong' },
       'status check failed',
     )
     expect(res.status).toHaveBeenCalledWith(500)

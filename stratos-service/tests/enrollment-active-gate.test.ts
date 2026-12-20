@@ -14,7 +14,7 @@ function deps(enrollment: unknown) {
     // Enrollment is closed, so an unenrolled DID is denied rather than
     // auto-enrolled; this isolates the active check.
     config: { open: false, allowList: [] } as never,
-    logger: { warn: vi.fn(), error: vi.fn() } as never,
+    logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } as never,
   }
 }
 
@@ -75,5 +75,57 @@ describe('verifyEnrolled', () => {
     await expect(
       verifyEnrolled('did:plc:usagi', openDeps),
     ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+  })
+
+  it('logs the DID and reason when policy denies an unenrolled member', async () => {
+    const info = vi.fn()
+    const policyDeps = {
+      ...deps(null),
+      logger: { warn: vi.fn(), info, error: vi.fn() } as never,
+    }
+
+    await expect(
+      verifyEnrolled('did:plc:usagi', policyDeps),
+    ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+
+    expect(info).toHaveBeenCalledWith(
+      { did: 'did:plc:usagi', reason: expect.any(String) },
+      'enrollment policy denied account',
+    )
+  })
+
+  it('denies an unenrolled member when no logger is configured', async () => {
+    const quietDeps = { ...deps(null), logger: undefined }
+
+    await expect(
+      verifyEnrolled('did:plc:usagi', quietDeps),
+    ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+  })
+
+  it('reports a failed DID resolution as a failed check, not a policy denial', async () => {
+    const info = vi.fn()
+    const warn = vi.fn()
+    const failedResolution = {
+      ...deps(null),
+      idResolver: {
+        did: { resolve: vi.fn().mockRejectedValue(new Error('plc down')) },
+      } as never,
+      config: {
+        open: false,
+        allowList: [],
+        allowedPdsEndpoints: ['x'],
+      } as never,
+      logger: { warn, info, error: vi.fn() } as never,
+    }
+
+    await expect(
+      verifyEnrolled('did:plc:usagi', failedResolution),
+    ).rejects.toBeInstanceOf(EnrollmentDeniedError)
+
+    expect(warn).toHaveBeenCalledWith(
+      { did: 'did:plc:usagi', reason: 'VerificationFailed' },
+      'enrollment eligibility check failed',
+    )
+    expect(info).not.toHaveBeenCalled()
   })
 })

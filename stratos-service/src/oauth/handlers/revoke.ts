@@ -85,13 +85,18 @@ export const handleRevoke = (
   const { oauthClient, enrollmentStore, logger } = config
 
   return async (req: express.Request, res: express.Response) => {
+    let did: string | null | undefined
     try {
-      const did = await authenticateRequest(req, res)
+      did = await authenticateRequest(req, res)
       if (!did) return
 
       // Check if enrolled
       const revocable = checkRevocable(await enrollmentStore.getEnrollment(did))
       if ('refusal' in revocable) {
+        logger?.info(
+          { did, code: revocable.refusal.body.error },
+          'revoke refused',
+        )
         return res.status(revocable.refusal.status).json(revocable.refusal.body)
       }
       // A write still running would otherwise land after the delete below and
@@ -105,6 +110,10 @@ export const handleRevoke = (
       const final = await unenrollIfRevocable(config, did)
       if ('refusal' in final) {
         await republishEnrollmentRecord(config, did)
+        logger?.info(
+          { did, code: final.refusal.body.error },
+          'revoke refused after recheck',
+        )
         return res.status(final.refusal.status).json(final.refusal.body)
       }
 
@@ -129,7 +138,7 @@ export const handleRevoke = (
       })
     } catch (err) {
       logger?.error(
-        { err: err instanceof Error ? err.message : String(err) },
+        { did, err: err instanceof Error ? err.message : String(err) },
         'revoke failed',
       )
       res.status(500).json({

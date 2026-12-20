@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { InvalidRequestError } from '@atproto/xrpc-server'
+import { NotEnrolledError } from '@northskysocial/stratos-core'
 import {
   handleRoomPost,
   handleRoomPostDelete,
@@ -317,5 +318,199 @@ describe('server-approved room posts', () => {
 
     expect(config.deleteApprovedRoomPost).not.toHaveBeenCalled()
     expect(response.status).toHaveBeenCalledWith(400)
+  })
+
+  describe('failure logging', () => {
+    function loggedConfig() {
+      const config = createConfig()
+      const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
+      ;(config as { logger: unknown }).logger = logger
+      vi.mocked(config.enrollmentStore.getEnrollment).mockResolvedValue({
+        did: 'did:plc:misato',
+        enrolledAt: '2026-09-03T00:00:00.000Z',
+        active: true,
+        signingKeyDid: 'did:key:misato',
+      })
+      vi.mocked(config.enrollmentStore.getBoundaries).mockResolvedValue([
+        'did:web:stratos.example/nerv-hq',
+      ])
+      return { config, logger }
+    }
+    const request = { body: { roomId: 'nerv-hq', text: 'Checking in.' } }
+
+    it('logs the DID and code when the writer rejects with an XRPC error', async () => {
+      const { config, logger } = loggedConfig()
+      vi.mocked(config.createApprovedRoomPost).mockRejectedValue(
+        new InvalidRequestError('not enrolled', 'NotEnrolled'),
+      )
+
+      await handleRoomPost(config, vi.fn().mockResolvedValue('did:plc:misato'))(
+        request as never,
+        createResponse() as never,
+      )
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        { did: 'did:plc:misato', status: 400, code: 'NotEnrolled' },
+        'room post rejected',
+      )
+    })
+
+    it('logs the DID and code when the writer rejects with a domain error', async () => {
+      const { config, logger } = loggedConfig()
+      vi.mocked(config.createApprovedRoomPost).mockRejectedValue(
+        new NotEnrolledError('did:plc:misato'),
+      )
+
+      await handleRoomPost(config, vi.fn().mockResolvedValue('did:plc:misato'))(
+        request as never,
+        createResponse() as never,
+      )
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        { did: 'did:plc:misato', status: 400, code: 'NotEnrolled' },
+        'room post rejected',
+      )
+    })
+
+    it('logs the DID on an unexpected post failure', async () => {
+      const { config, logger } = loggedConfig()
+      vi.mocked(config.createApprovedRoomPost).mockRejectedValue(
+        new Error('disk full'),
+      )
+
+      await handleRoomPost(config, vi.fn().mockResolvedValue('did:plc:misato'))(
+        request as never,
+        createResponse() as never,
+      )
+
+      expect(logger.error).toHaveBeenCalledWith(
+        { did: 'did:plc:misato', err: 'disk full' },
+        'room post failed',
+      )
+    })
+
+    it('logs the DID on an unexpected delete failure', async () => {
+      const { config, logger } = loggedConfig()
+      vi.mocked(config.deleteApprovedRoomPost).mockRejectedValue(
+        new Error('disk full'),
+      )
+
+      await handleRoomPostDelete(
+        config,
+        vi.fn().mockResolvedValue('did:plc:misato'),
+      )(
+        {
+          body: {
+            uri: 'at://did:plc:misato/zone.stratos.feed.post/1',
+            cid: 'bafy-misato',
+          },
+        } as never,
+        createResponse() as never,
+      )
+
+      expect(logger.error).toHaveBeenCalledWith(
+        { did: 'did:plc:misato', err: 'disk full' },
+        'room post deletion failed',
+      )
+    })
+  })
+
+  it('answers a domain error without a logger configured', async () => {
+    const config = createConfig()
+    vi.mocked(config.enrollmentStore.getEnrollment).mockResolvedValue({
+      did: 'did:plc:misato',
+      enrolledAt: '2026-09-03T00:00:00.000Z',
+      active: true,
+      signingKeyDid: 'did:key:misato',
+    })
+    vi.mocked(config.enrollmentStore.getBoundaries).mockResolvedValue([
+      'did:web:stratos.example/nerv-hq',
+    ])
+    vi.mocked(config.createApprovedRoomPost).mockRejectedValue(
+      new NotEnrolledError('did:plc:misato'),
+    )
+    const response = createResponse()
+
+    await handleRoomPost(config, vi.fn().mockResolvedValue('did:plc:misato'))(
+      { body: { roomId: 'nerv-hq', text: 'Checking in.' } } as never,
+      response as never,
+    )
+
+    expect(response.status).toHaveBeenCalledWith(400)
+  })
+
+  it('maps a rejected delete to its category instead of a server error', async () => {
+    const config = createConfig()
+    const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
+    ;(config as { logger: unknown }).logger = logger
+    vi.mocked(config.deleteApprovedRoomPost).mockRejectedValue(
+      new InvalidRequestError('not enrolled', 'NotEnrolled'),
+    )
+    const response = createResponse()
+
+    await handleRoomPostDelete(
+      config,
+      vi.fn().mockResolvedValue('did:plc:misato'),
+    )(
+      {
+        body: {
+          uri: 'at://did:plc:misato/zone.stratos.feed.post/1',
+          cid: 'bafy-misato',
+        },
+      } as never,
+      response as never,
+    )
+
+    expect(response.status).toHaveBeenCalledWith(400)
+    expect(logger.error).not.toHaveBeenCalled()
+    expect(logger.warn).toHaveBeenCalledWith(
+      { did: 'did:plc:misato', status: 400, code: 'NotEnrolled' },
+      'room post rejected',
+    )
+  })
+
+  it('logs the DID when a non-member is refused a room post', async () => {
+    const config = createConfig()
+    const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
+    ;(config as { logger: unknown }).logger = logger
+    vi.mocked(config.enrollmentStore.getEnrollment).mockResolvedValue(null)
+    const response = createResponse()
+
+    await handleRoomPost(config, vi.fn().mockResolvedValue('did:plc:ritsuko'))(
+      { body: { roomId: 'nerv-hq', text: 'Checking in.' } } as never,
+      response as never,
+    )
+
+    expect(response.status).toHaveBeenCalledWith(403)
+    expect(logger.info).toHaveBeenCalledWith(
+      { did: 'did:plc:ritsuko', code: 'RoomMembershipRequired' },
+      'room post refused',
+    )
+  })
+
+  it('logs the DID when a member deletes another actor room post', async () => {
+    const config = createConfig()
+    const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
+    ;(config as { logger: unknown }).logger = logger
+    const response = createResponse()
+
+    await handleRoomPostDelete(
+      config,
+      vi.fn().mockResolvedValue('did:plc:ritsuko'),
+    )(
+      {
+        body: {
+          uri: 'at://did:plc:gendo/zone.stratos.feed.post/1',
+          cid: 'bafy-gendo',
+        },
+      } as never,
+      response as never,
+    )
+
+    expect(response.status).toHaveBeenCalledWith(403)
+    expect(logger.info).toHaveBeenCalledWith(
+      { did: 'did:plc:ritsuko', code: 'PostOwnershipRequired' },
+      'room post deletion refused',
+    )
   })
 })

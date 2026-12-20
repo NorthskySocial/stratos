@@ -173,4 +173,23 @@ describe('room membership status', () => {
     expect(config.enrollmentStore.getEnrollment).not.toHaveBeenCalled()
     expect(response.json).not.toHaveBeenCalled()
   })
+
+  it('logs the DID when the membership check fails', async () => {
+    const config = createConfig()
+    const logger = { error: vi.fn() }
+    ;(config as { logger: unknown }).logger = logger
+    vi.mocked(config.enrollmentStore.getEnrollment).mockRejectedValue(
+      new Error('db down'),
+    )
+
+    await handleRoomStatus(config, vi.fn().mockResolvedValue('did:plc:spike'))(
+      {} as never,
+      createResponse() as never,
+    )
+
+    expect(logger.error).toHaveBeenCalledWith(
+      { did: 'did:plc:spike', err: 'db down' },
+      'room status check failed',
+    )
+  })
 })
