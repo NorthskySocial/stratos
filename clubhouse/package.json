@@ -24,7 +24,7 @@
   "devDependencies": {
     "@sentry/vite-plugin": "^11.28.0",
     "@tsconfig/svelte": "^5.0.9",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "jsdom": "^31.3.0",
     "svelte-check": "^4.7.8",
     "typescript": "npm:@typescript/typescript6@~6.0.2",
