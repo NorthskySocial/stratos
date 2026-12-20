@@ -3318,7 +3318,7 @@ export const stratosLexicons: LexiconDoc[] = [
         "properties": {
           "space": {
             "type": "string",
-            "description": "The space's URI (at:space/{did}/{type}/{skey}). @atproto/lexicon enforces the space-ref format from 0.7.25. Stratos keeps a plain string and validates it at runtime. Its space DID must equal this service's DID."
+            "description": "The space's URI (at:space/{did}/{type}/{skey}). space DID must equal this service's DID"
           },
           "repo": {
             "type": "string",
@@ -3389,7 +3389,7 @@ export const stratosLexicons: LexiconDoc[] = [
           "properties": {
             "space": {
               "type": "string",
-              "description": "The space's URI (at:space/{did}/{type}/{skey}). @atproto/lexicon enforces the space-ref format from 0.7.25. Stratos keeps a plain string and validates it at runtime. Its space DID must equal this service's DID."
+              "description": "The space's URI (at:space/{did}/{type}/{skey}). space DID must equal this service's DID"
             },
             "delegationToken": {
               "type": "string",
@@ -3462,7 +3462,7 @@ export const stratosLexicons: LexiconDoc[] = [
         "properties": {
           "space": {
             "type": "string",
-            "description": "The space's URI (at:space/{did}/{type}/{skey}). @atproto/lexicon enforces the space-ref format from 0.7.25. Stratos keeps a plain string and validates it at runtime. Its space DID must equal this service's DID."
+            "description": "The space's URI (at:space/{did}/{type}/{skey}). space DID must equal this service's DID"
           },
           "repo": {
             "type": "string",
@@ -3534,7 +3534,7 @@ export const stratosLexicons: LexiconDoc[] = [
         "properties": {
           "space": {
             "type": "string",
-            "description": "The space's URI (at:space/{did}/{type}/{skey}). @atproto/lexicon enforces the space-ref format from 0.7.25. Stratos keeps a plain string and validates it at runtime. Its space DID must equal this service's DID."
+            "description": "The space's URI (at:space/{did}/{type}/{skey}). space DID must equal this service's DID"
           },
           "limit": {
             "type": "integer",
