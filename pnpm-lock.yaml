@@ -171,8 +171,8 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@atcute/lexicons@2.1.1)
       '@atcute/car':
-        specifier: ^6.1.1
-        version: 6.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        specifier: ^6.2.0
+        version: 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/cbor':
         specifier: ^2.3.8
         version: 2.3.8(@atcute/cid@2.5.0)
@@ -235,8 +235,8 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@atcute/lexicons@2.1.1)
       '@atcute/car':
-        specifier: ^6.1.1
-        version: 6.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        specifier: ^6.2.0
+        version: 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/cbor':
         specifier: ^2.3.8
         version: 2.3.8(@atcute/cid@2.5.0)
@@ -341,8 +341,8 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@atcute/lexicons@2.1.1)
       '@atcute/car':
-        specifier: ^6.1.1
-        version: 6.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        specifier: ^6.2.0
+        version: 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/cbor':
         specifier: ^2.3.8
         version: 2.3.8(@atcute/cid@2.5.0)
@@ -686,8 +686,8 @@ packages:
     peerDependencies:
       '@atcute/lexicons': ^2.0.0
 
-  '@atcute/car@6.1.1':
-    resolution: {integrity: sha512-M1r0L7tOiUgnUVz23BJIvd3G0I/alK7Ur/ORF4ZHynEG9bMwadGvcSArzYlPWkLYA+17AjCQS/bO2PNzJ2yY1A==}
+  '@atcute/car@6.2.0':
+    resolution: {integrity: sha512-l/O15TVPhbj/WMvV4iAaf7H+pwcqr9oGgrHx/Dm1y7m58dDPIHSyscqpuumA+J5z+PEdUWRYdTqKkUXzYm+Lew==}
     peerDependencies:
       '@atcute/cbor': ^2.0.0
       '@atcute/cid': ^2.0.0
@@ -747,8 +747,8 @@ packages:
   '@atcute/util-text@1.3.4':
     resolution: {integrity: sha512-u2UAM7iSM09sQaSG9jtxWFSPgB8boVj50/BoyMvYnhVgGBu+nXIuAcdDUQCsZA44YZgTPPhN/b86JX+jH7SPzQ==}
 
-  '@atcute/varint@2.0.2':
-    resolution: {integrity: sha512-/+hS1juMgnmf6eL6lICUkTw7wcGTo3I+Q0L1PI521mUz77rGSC6nXAUNKtvm2wYJpuWdEGq+GILGoYkOArn0TQ==}
+  '@atcute/varint@2.0.3':
+    resolution: {integrity: sha512-z+tnyZvNvdDLzfXP2ufY40stWeYBh5U7xs5LKWljSDtL2XenJHDXOBk1suQ8PTibW3Sk0yAejt14YY6VDP8PhA==}
 
   '@atproto-labs/did-resolver@0.3.15':
     resolution: {integrity: sha512-8Wajv3vsfHjyS2ZrJulhJw5cLFY5IYKKJOOCek+rDzrvLiMteayEiM/EpKleUx3mr6Ei31LRUE2iaOMv+bz+Ng==}
@@ -5892,12 +5892,12 @@ snapshots:
     dependencies:
       '@atcute/lexicons': 2.1.1
 
-  '@atcute/car@6.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)':
+  '@atcute/car@6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)':
     dependencies:
       '@atcute/cbor': 2.3.8(@atcute/cid@2.5.0)
       '@atcute/cid': 2.5.0
       '@atcute/uint8array': 1.2.1
-      '@atcute/varint': 2.0.2
+      '@atcute/varint': 2.0.3
 
   '@atcute/cbor@2.3.8(@atcute/cid@2.5.0)':
     dependencies:
@@ -5959,7 +5959,7 @@ snapshots:
 
   '@atcute/repo@1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)(@atcute/lexicons@2.1.1)':
     dependencies:
-      '@atcute/car': 6.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+      '@atcute/car': 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/cbor': 2.3.8(@atcute/cid@2.5.0)
       '@atcute/cid': 2.5.0
       '@atcute/crypto': 2.4.4
@@ -5980,7 +5980,7 @@ snapshots:
     dependencies:
       unicode-segmenter: 0.17.3
 
-  '@atcute/varint@2.0.2': {}
+  '@atcute/varint@2.0.3': {}
 
   '@atproto-labs/did-resolver@0.3.15':
     dependencies:
