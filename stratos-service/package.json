@@ -90,7 +90,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
     "axios": "^1.21.1",
     "eslint": "^10.17.0",
