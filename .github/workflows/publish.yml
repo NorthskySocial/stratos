@@ -137,3 +137,27 @@ jobs:
           tags: |
             ghcr.io/northskysocial/stratos:${{ steps.stratos-image-check.outputs.version }}
             ghcr.io/northskysocial/stratos:latest
+
+      - name: Check if feedgen-ng image version already pushed
+        id: feedgen-ng-image-check
+        run: |
+          VERSION=$(grep -m1 '^version' stratos-feedgen-ng/Cargo.toml | cut -d'"' -f2)
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          if docker manifest inspect "ghcr.io/northskysocial/stratos-feedgen-ng:${VERSION}" >/dev/null 2>&1; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "stratos-feedgen-ng ${VERSION} already pushed — skipping"
+          else
+            echo "skip=false" >> $GITHUB_OUTPUT
+            echo "stratos-feedgen-ng ${VERSION} not yet pushed — proceeding"
+          fi
+
+      - name: Build and push feedgen-ng image
+        if: steps.feedgen-ng-image-check.outputs.skip == 'false'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: stratos-feedgen-ng/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/northskysocial/stratos-feedgen-ng:${{ steps.feedgen-ng-image-check.outputs.version }}
+            ghcr.io/northskysocial/stratos-feedgen-ng:latest
