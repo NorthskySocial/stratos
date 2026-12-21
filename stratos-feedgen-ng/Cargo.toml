@@ -1,6 +1,6 @@
 [package]
 name = "stratos-feedgen-ng"
-version = "1.1.0"
+version = "1.1.1"
 description = "Rust implementation of the Stratos Feedgen"
 edition.workspace = true
 license.workspace = true
