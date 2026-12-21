@@ -2,10 +2,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import {
-  PostgreSqlContainer,
-  type StartedPostgreSqlContainer,
-} from '@testcontainers/postgresql'
-import {
   createServicePgDb,
   migrateServicePgDb,
   closeServicePgDb,
@@ -19,9 +15,10 @@ import {
   PgBoundaryAuditBackend,
   pgAuditSql,
 } from '../src/features/boundary-audit/index.js'
+import { startTestPostgres, type TestPostgres } from './helpers/postgres.js'
 
 describe('Postgres boundary audit transactions', () => {
-  let container: StartedPostgreSqlContainer
+  let testPostgres: TestPostgres
   let db: ServicePgDb
   let secondDb: ServicePgDb
   let audit: BoundaryAudit
@@ -34,9 +31,9 @@ describe('Postgres boundary audit transactions', () => {
   }
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer('postgres:19-alpine').start()
-    db = createServicePgDb(container.getConnectionUri())
-    secondDb = createServicePgDb(container.getConnectionUri())
+    testPostgres = await startTestPostgres()
+    db = createServicePgDb(testPostgres.connectionString)
+    secondDb = createServicePgDb(testPostgres.connectionString)
     await migrateServicePgDb(db)
     await migrateBoundaryAudit(pgAuditSql(db))
     await migrateBoundaryAudit(pgAuditSql(db))
@@ -65,7 +62,7 @@ describe('Postgres boundary audit transactions', () => {
   afterAll(async () => {
     if (db) await closeServicePgDb(db)
     if (secondDb) await closeServicePgDb(secondDb)
-    await container?.stop()
+    await testPostgres?.stop()
   }, 60_000)
 
   it('serializes writers using independent connections and suppresses duplicate membership', async () => {

@@ -1,0 +1,56 @@
+import { randomBytes } from 'node:crypto'
+import { PostgreSqlContainer } from '@testcontainers/postgresql'
+import postgres from 'postgres'
+
+export interface TestPostgres {
+  connectionString: string
+  stop: () => Promise<void>
+}
+
+/**
+ * Gives a suite a Postgres database of its own.
+ *
+ * STRATOS_TEST_POSTGRES_URL names an admin connection to a running server. The
+ * suite then gets a new database on that server, and no container starts.
+ * Without the variable, the suite gets its own container.
+ */
+export async function startTestPostgres(
+  container = new PostgreSqlContainer('postgres:19-alpine'),
+): Promise<TestPostgres> {
+  const adminUrl = process.env.STRATOS_TEST_POSTGRES_URL
+  if (adminUrl) return createTestDatabase(adminUrl)
+
+  const started = await container.start()
+  return {
+    connectionString: started.getConnectionUri(),
+    stop: async () => {
+      await started.stop()
+    },
+  }
+}
+
+async function createTestDatabase(adminUrl: string): Promise<TestPostgres> {
+  const database = `stratos_test_${randomBytes(12).toString('hex')}`
+  await runAdminStatement(adminUrl, `CREATE DATABASE ${database}`)
+
+  const databaseUrl = new URL(adminUrl)
+  databaseUrl.pathname = `/${database}`
+  return {
+    connectionString: databaseUrl.toString(),
+    // FORCE closes open sessions, as a container stop does.
+    stop: () =>
+      runAdminStatement(adminUrl, `DROP DATABASE ${database} WITH (FORCE)`),
+  }
+}
+
+async function runAdminStatement(
+  adminUrl: string,
+  statement: string,
+): Promise<void> {
+  const admin = postgres(adminUrl, { max: 1 })
+  try {
+    await admin.unsafe(statement)
+  } finally {
+    await admin.end()
+  }
+}

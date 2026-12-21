@@ -1,0 +1,81 @@
+# Throwaway Postgres for tests. The password is a fixed test value, not a secret.
+# The server holds no data that outlives its pod.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: stratos-kind-postgres-throwaway-test-credentials
+  namespace: stratos-kind
+stringData:
+  password: stratos-kind-throwaway-test-password
+  admin-url: postgres://stratos:stratos-kind-throwaway-test-password@stratos-kind-postgres:5432/postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stratos-kind-postgres
+  namespace: stratos-kind
+spec:
+  selector:
+    app: stratos-kind-postgres
+  ports:
+    - port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stratos-kind-postgres
+  namespace: stratos-kind
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: stratos-kind-postgres
+  template:
+    metadata:
+      labels:
+        app: stratos-kind-postgres
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:19-alpine
+          # One server replaces one container for each suite, so it needs more
+          # connections. Durability is off because the data is disposable.
+          args:
+            - -c
+            - max_connections=1000
+            - -c
+            - fsync=off
+            - -c
+            - full_page_writes=off
+          env:
+            - name: POSTGRES_USER
+              value: stratos
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: stratos-kind-postgres-throwaway-test-credentials
+                  key: password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          # TCP only: the server that initializes the data listens on a socket.
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, stratos]
+            periodSeconds: 3
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: '1'
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+      volumes:
+        - name: data
+          emptyDir: {}

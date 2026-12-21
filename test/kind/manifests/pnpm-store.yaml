@@ -1,0 +1,11 @@
+# Package cache that Jobs share. It lives as long as the cluster.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stratos-kind-pnpm-store
+  namespace: stratos-kind
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
