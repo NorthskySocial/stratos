@@ -31,16 +31,34 @@ export async function startTestPostgres(
 
 async function createTestDatabase(adminUrl: string): Promise<TestPostgres> {
   const database = `stratos_test_${randomBytes(12).toString('hex')}`
+  // Built first, so an unsupported URL fails before it creates a database.
+  const connectionString = databaseUrlFor(adminUrl, database)
   await runAdminStatement(adminUrl, `CREATE DATABASE ${database}`)
-
-  const databaseUrl = new URL(adminUrl)
-  databaseUrl.pathname = `/${database}`
   return {
-    connectionString: databaseUrl.toString(),
+    connectionString,
     // FORCE closes open sessions, as a container stop does.
     stop: () =>
       runAdminStatement(adminUrl, `DROP DATABASE ${database} WITH (FORCE)`),
   }
+}
+
+/**
+ * The admin URL with its database replaced. The driver lets a `dbname` query
+ * option override the path, so the rewrite drops it. Other options stay.
+ * A URL with several hosts is not supported.
+ */
+export function databaseUrlFor(adminUrl: string, database: string): string {
+  let url: URL
+  try {
+    url = new URL(adminUrl)
+  } catch {
+    throw new Error(
+      'STRATOS_TEST_POSTGRES_URL must be one postgres:// URL with a single host; a multi-host URL is not supported',
+    )
+  }
+  url.pathname = `/${database}`
+  url.searchParams.delete('dbname')
+  return url.toString()
 }
 
 async function runAdminStatement(
