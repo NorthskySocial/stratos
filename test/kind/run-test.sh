@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Drives `run.sh gates` against stub kind, kubectl and podman, in a throwaway
+# git checkout. It covers success, a failed job, a set -e failure, a signal, and
+# a checkout that changes during the copy. No cluster is needed.
+# Usage: test/kind/run-test.sh
+set -uo pipefail
+
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/stratos-kind-test.XXXXXX")"
+trap 'rm -rf "$ROOT"' EXIT
+failures=0
+
+fail() {
+  echo "FAIL: $*" >&2
+  failures=$((failures + 1))
+}
+
+expect() {
+  local what="$1" got="$2" want="$3"
+  [ "$got" = "$want" ] || fail "$what: got '$got', want '$want'"
+}
+
+has_call() { grep -qE -- "$1" "$CALLS"; }
+expect_call() { has_call "$1" || fail "$CURRENT: no call matching $1"; }
+expect_no_call() { ! has_call "$1" || fail "$CURRENT: unexpected call matching $1"; }
+line_of() { grep -nE -- "$1" "$CALLS" | head -1 | cut -d: -f1; }
+
+make_stubs() {
+  mkdir -p "$ROOT/bin"
+  cat >"$ROOT/bin/kind" <<'S'
+#!/usr/bin/env bash
+[ "$1 $2" = "get clusters" ] && echo stratos-kind
+exit 0
+S
+  cat >"$ROOT/bin/podman" <<'S'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "info --format") echo /store ;;
+  "container inspect") echo NODE123 ;;
+  "network exists") exit 1 ;;
+esac
+exit 0
+S
+  cat >"$ROOT/bin/kubectl" <<'S'
+#!/usr/bin/env bash
+# Drops the leading --kubeconfig, --context and --namespace options.
+while [ "${1:-}" = --kubeconfig ] || [ "${1:-}" = --context ] || [ "${1:-}" = --namespace ]; do shift 2; done
+echo "$*" >>"$CALLS"
+S_DIR="$SCENARIO_DIR"
+case "$1" in
+  rollout) exit 0 ;;
+  get)
+    case "$2" in
+      jobs,configmaps)
+        [ ! -f "$S_DIR/earlier" ] || echo job.batch/stratos-kind-gates-old ;;
+      pods)
+        case "$*" in
+          *running.startedAt*)
+            if [ "$SCENARIO" = moved ] && [ ! -f "$S_DIR/moved" ]; then
+              touch "$S_DIR/moved"
+              git -C "$REPO" commit -q --allow-empty -m moved
+            elif [ "$SCENARIO" = dirty ] && [ ! -f "$S_DIR/moved" ]; then
+              touch "$S_DIR/moved"
+              echo x >"$REPO/untracked"
+            fi
+            echo started ;;
+          *.metadata.name*) echo pod-1 ;;
+        esac ;;
+      job)
+        case "$*" in
+          *succeeded*) [ "$SCENARIO" = jobfail ] || echo 1 ;;
+          *failed*) [ "$SCENARIO" != jobfail ] || echo 1 ;;
+        esac ;;
+    esac
+    exit 0 ;;
+  exec)
+    case "$*" in
+      *"SELECT datname"*) cat "$S_DIR/dbs" ;;
+      *"DROP DATABASE"*)
+        db="$(grep -oE 'stratos_test_[0-9a-f]+' <<<"$*")"
+        grep -vx "$db" "$S_DIR/dbs" >"$S_DIR/dbs.new"; mv "$S_DIR/dbs.new" "$S_DIR/dbs" ;;
+      *"test -e /work/logs/exit-status"*) [ "$SCENARIO" != signal ] || exit 1 ;;
+    esac
+    exit 0 ;;
+  create)
+    if [ "$2" = -f ]; then
+      cat >/dev/null
+      touch "$S_DIR/job-created"
+      case "$SCENARIO" in signal | createfail) echo stratos_test_abc123 >>"$S_DIR/dbs" ;; esac
+      [ "$SCENARIO" != createfail ] || exit 1
+    fi
+    exit 0 ;;
+  logs)
+    if [ "$SCENARIO" = signal ]; then
+      while [ ! -f "$S_DIR/job-deleted" ]; do sleep 0.2; done
+    else
+      echo log-line
+    fi
+    exit 0 ;;
+  cp) mkdir -p "${@: -1}"; echo "[00] exit 0" >"${@: -1}/summary.txt"; exit 0 ;;
+  delete)
+    case "$*" in *"job,configmap"*) touch "$S_DIR/job-deleted" ;; esac
+    rm -f "$S_DIR/earlier"
+    exit 0 ;;
+esac
+exit 0
+S
+  chmod +x "$ROOT/bin/"*
+}
+
+# Starts one scenario in its own checkout, state directory and database list.
+setup() {
+  CURRENT="$1"
+  export SCENARIO="$1"
+  export SCENARIO_DIR="$ROOT/$1"
+  REPO="$SCENARIO_DIR/repo"
+  export REPO CALLS="$SCENARIO_DIR/calls.log"
+  mkdir -p "$REPO/test" "$SCENARIO_DIR/state"
+  cp -r "$SELF" "$REPO/test/kind"
+  rm -f "$REPO/test/kind/run-test.sh"
+  git -C "$REPO" init -q
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=t -c user.email=t@t.invalid commit -q -m init
+  REPO="$(cd "$REPO" && pwd -P)"
+  export REPO
+  : >"$CALLS"
+  # One database was there before the run and must survive it.
+  printf 'postgres\nstratos_test_ffff\n' >"$SCENARIO_DIR/dbs"
+  local state="$SCENARIO_DIR/state"
+  touch "$state/created-by-stratos-kind" "$state/kubeconfig"
+  echo /store >"$state/podman-storage"
+  echo NODE123 >"$state/node-id"
+  echo "$REPO" >"$state/checkout"
+  export STRATOS_KIND_STATE_DIR="$state" STRATOS_KIND_LOG_DIR="$SCENARIO_DIR/logs"
+  export PATH="$ROOT/bin:$PATH"
+}
+
+run_gates() {
+  bash "$REPO/test/kind/run.sh" gates >"$SCENARIO_DIR/out.log" 2>&1
+}
+
+expect_db_state() {
+  grep -qx stratos_test_ffff "$SCENARIO_DIR/dbs" || fail "$CURRENT: dropped a database it did not create"
+}
+
+make_stubs
+
+setup success
+touch "$SCENARIO_DIR/earlier"
+run_gates
+expect "success exit" "$?" 0
+expect_no_call 'delete job,configmap'
+first_delete="$(line_of '^delete .*stratos-kind-gates-old')"
+first_baseline="$(line_of 'SELECT datname')"
+[ -n "$first_delete" ] && [ "$first_delete" -lt "$first_baseline" ] ||
+  fail "success: earlier Job not deleted before the database baseline"
+expect_call 'delete .*--cascade=foreground'
+expect_call 'cp '
+expect_db_state
+
+setup jobfail
+run_gates
+expect "jobfail exit" "$?" 1
+expect_no_call 'delete job,configmap'
+grep -q 'gates exit 1' "$SCENARIO_DIR/out.log" || fail "jobfail: no result line"
+
+setup createfail
+run_gates
+expect "createfail exit" "$?" 1
+expect_call 'delete job,configmap stratos-kind-gates-.* --ignore-not-found --cascade=foreground'
+grep -q 'did not finish' "$SCENARIO_DIR/out.log" || fail "createfail: no abort message"
+! grep -qx stratos_test_abc123 "$SCENARIO_DIR/dbs" || fail "createfail: left the database that the run created"
+expect_db_state
+
+setup signal
+bash "$REPO/test/kind/run.sh" gates >"$SCENARIO_DIR/out.log" 2>&1 &
+pid=$!
+for _ in $(seq 100); do [ -f "$SCENARIO_DIR/job-created" ] && break; sleep 0.1; done
+sleep 1
+kill -TERM "$pid"
+wait "$pid"
+expect "signal exit" "$?" 143
+expect_call 'delete job,configmap stratos-kind-gates-.* --ignore-not-found --cascade=foreground'
+! grep -qx stratos_test_abc123 "$SCENARIO_DIR/dbs" || fail "signal: left the database that the run created"
+expect_db_state
+
+for drift in moved dirty; do
+  setup "$drift"
+  run_gates
+  expect "$drift exit" "$?" 1
+  expect_no_call '^cp '
+  expect_call 'delete job stratos-kind-gates-.* --ignore-not-found --cascade=foreground'
+  grep -qE 'moved from|changed during the copy' "$SCENARIO_DIR/out.log" || fail "$drift: no drift message"
+done
+
+if [ "$failures" -eq 0 ]; then
+  echo "run.sh scenarios passed"
+else
+  echo "$failures check(s) failed" >&2
+  exit 1
+fi

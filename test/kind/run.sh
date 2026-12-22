@@ -176,6 +176,54 @@ require_committed_checkout() {
 $changes"
 }
 
+# The Job copies the files after this script recorded the commit. A change in
+# between would make the run test files that are not that commit. Call this
+# after the copy ended.
+require_unchanged_checkout() {
+  local recorded_head="$1" head changes
+  head="$(git -C "$CHECKOUT" rev-parse HEAD)" ||
+    { echo "stratos-kind: git cannot read HEAD of $CHECKOUT" >&2; return 1; }
+  if [ "$head" != "$recorded_head" ]; then
+    echo "stratos-kind: HEAD of $CHECKOUT moved from $recorded_head to $head during the copy" >&2
+    return 1
+  fi
+  changes="$(git -C "$CHECKOUT" status --porcelain --untracked-files=normal)" ||
+    { echo "stratos-kind: git cannot read the status of $CHECKOUT" >&2; return 1; }
+  if [ -n "$changes" ]; then
+    echo "stratos-kind: $CHECKOUT changed during the copy:
+$changes" >&2
+    return 1
+  fi
+}
+
+# Earlier runs that were killed hard can leave a Job that still writes
+# databases. Delete them and wait until their pods stop, before the baseline.
+stop_earlier_gates() {
+  local earlier
+  mapfile -t earlier < <(kube_ns get jobs,configmaps --output name | grep -E '/stratos-kind-gates-' || true)
+  [ "${#earlier[@]}" -gt 0 ] || return 0
+  echo "stratos-kind: deleting earlier gates runs: ${earlier[*]}" >&2
+  kube_ns delete "${earlier[@]}" --ignore-not-found --cascade=foreground
+}
+
+# Runs on any exit of a gates run that did not finish: a signal, or a failed
+# command under set -e. It stops this run's Job, waits for its pod to stop, and
+# drops the databases that this run created. It keeps the exit status.
+abort_gates() {
+  local status=$?
+  set +e
+  trap - EXIT INT TERM
+  echo "stratos-kind: gates run $GATES_JOB did not finish; stopping it" >&2
+  kube_ns delete job,configmap "$GATES_JOB" --ignore-not-found --cascade=foreground
+  [ -z "$GATES_LOGS_PID" ] || wait "$GATES_LOGS_PID"
+  if list_databases >"$GATES_LOG_DIR/databases-after.txt"; then
+    drop_leaked_databases "$GATES_LOG_DIR"
+  else
+    echo "stratos-kind: cannot list databases; $GATES_JOB may have left some" >&2
+  fi
+  exit "$status"
+}
+
 pod_field() {
   kube_ns get pods --selector "job-name=$1" --output "jsonpath={.items[0]$2}" 2>/dev/null
 }
@@ -224,11 +272,13 @@ gates() {
   cluster_exists || die "cluster $CLUSTER does not exist; run 'up' first"
   require_owned_cluster
   require_mounted_checkout
-  require_committed_checkout
   # The leak check at the end would drop the databases of a parallel run.
   exec 9>"$STATE_DIR/gates.lock"
   flock --nonblock 9 || die "another gates run uses this cluster"
   kube_ns rollout status "$POSTGRES" --timeout=5m
+  require_committed_checkout
+  local recorded_head
+  recorded_head="$(git -C "$CHECKOUT" rev-parse HEAD)"
 
   local job log_dir run_files
   job="stratos-kind-gates-$(date -u +%Y%m%d-%H%M%S)-$$"
@@ -238,20 +288,28 @@ gates() {
   run_files="$log_dir/job-input"
   mkdir "$run_files"
   git -C "$CHECKOUT" ls-files -z >"$run_files/files"
-  git -C "$CHECKOUT" rev-parse HEAD >"$run_files/head"
+  echo "$recorded_head" >"$run_files/head"
 
+  stop_earlier_gates
   list_databases >"$log_dir/databases-before.txt"
+  # An interrupted or failed run must not leave a Job that still writes to the
+  # cluster, or a database that it created.
+  GATES_JOB="$job"
+  GATES_LOG_DIR="$log_dir"
+  GATES_LOGS_PID=""
+  trap abort_gates EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   kube_ns create configmap "$job" --from-file="$run_files"
-  # An interrupted run must not leave a Job that still writes to the cluster.
-  # shellcheck disable=SC2064
-  trap "kube_ns delete job,configmap '$job' --ignore-not-found; exit 130" INT TERM
   sed "s|__JOB_NAME__|$job|g" "$KIND_DIR/gates-job.yaml" | kube create -f -
 
   local pod="" collected=0 logs_pid=""
-  if wait_for_gates_container "$job"; then
+  # The gates container starts after the init container finished the copy.
+  if wait_for_gates_container "$job" && require_unchanged_checkout "$recorded_head"; then
     pod="$(pod_field "$job" .metadata.name)"
     kube_ns logs --follow "$pod" --container gates | tee "$log_dir/stream.log" &
     logs_pid=$!
+    GATES_LOGS_PID="$logs_pid"
     if wait_for_results "$pod" "$job" &&
       kube_ns cp --container gates "$pod:/work/logs" "$log_dir/steps"; then
       collected=1
@@ -277,7 +335,7 @@ gates() {
   kube_ns delete configmap "$job" --ignore-not-found
   list_databases >"$log_dir/databases-after.txt"
   drop_leaked_databases "$log_dir" || status=1
-  trap - INT TERM
+  trap - EXIT INT TERM
 
   if [ -f "$log_dir/steps/summary.txt" ]; then
     echo "--- $job"

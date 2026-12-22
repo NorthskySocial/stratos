@@ -512,7 +512,11 @@ git does not ignore. It copies the tracked files, so it tests the commit. The Jo
 installs with the frozen lockfile. Then it runs the format check, lint, build,
 the two generated client checks, typecheck, the root tests and the core tests. It
 runs every step, and exits non-zero if a step fails. It also fails when the run
-leaves a test database on the server, and it drops that database. It prints the
+leaves a test database on the server, and it drops that database. It fails when
+the checkout's commit or cleanliness changes before the pod finishes its copy. If
+the run is interrupted or a command fails, it stops its Job, waits for the pod
+to stop, and drops the databases that the run created. A new run first deletes the
+Jobs of earlier runs and waits for them to stop. It prints the
 log directory on the last line. Set `STRATOS_KIND_LOG_DIR` to choose another
 parent directory.
 
@@ -523,6 +527,19 @@ directory, and refuses a directory that it did not create. It refuses to act on 
 cluster that it did not create. It does not change `~/.kube/config`.
 `XDG_DATA_HOME` selects the podman storage. Run all three commands with the same
 value, or the script refuses to continue.
+
+If `up` stops after it created the node but before it recorded the node ID, every
+command refuses the cluster, because the script cannot show that it created it.
+To recover, check by hand that `podman container inspect stratos-kind-control-plane`
+is the container that you started, with the image and the checkout mount that
+`test/kind/cluster.yaml` names. Then run `kind delete cluster --name stratos-kind`.
+If `podman network ls` still lists `stratos-kind` and you created it, remove it with
+`podman network rm stratos-kind`. Then run `up` again. Never delete a container that you
+cannot identify.
+
+`test/kind/run-test.sh` drives `run.sh gates` with stub `kind`, `kubectl` and `podman`.
+It checks the success, failed job, interrupted run, failed command and changed
+checkout cases. It needs no cluster.
 
 The gate scripts come from the checkout under test. Read the changes to
 `test/kind/` before you trust a run.
