@@ -633,6 +633,12 @@ function editorId(actor: Actor): string {
 }
 
 function sameEditor(left: Actor, right: Actor): boolean {
+  if (left.kind === 'human')
+    return (
+      right.kind === 'human' &&
+      left.did === right.did &&
+      left.subjectId === right.subjectId
+    )
   return left.kind === right.kind && editorId(left) === editorId(right)
 }
 

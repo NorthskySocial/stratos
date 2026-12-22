@@ -3053,6 +3053,38 @@ describe('workflow', () => {
       })
     })
 
+    it('keeps the review of each human, by DID and subject', () => {
+      const sameDid = { ...rei, subjectId: 'rei-other' }
+      const sameSubject = { ...rei, did: 'did:plc:rei-twin' }
+      const authority = published()
+      for (const [name, grantee] of [
+        ['same-did', sameDid],
+        ['same-subject', sameSubject],
+      ] as const)
+        for (const [spaceName, spaceUri] of [
+          ['workshop', workshop],
+          ['planning', planning],
+        ] as const) {
+          const grantId = `d-${name}-${spaceName}`
+          entitlements[grantId] = {
+            kind: 'direct',
+            grantee,
+            grant: { grantId, generation: 1 },
+            spaceUri,
+            roles: ['reader', 'contributor'],
+          }
+          authority.grantSpaces(grantId)
+        }
+      authority.review(rei)
+      authority.review(sameDid)
+      authority.review(sameSubject)
+      expect(authority.state.records.audienceReviews).toHaveLength(3)
+      authority.run('saveEdit', rei, {
+        ...authority.draft('handbook-2', 'Revised'),
+        operationId: 'by-rei',
+      })
+    })
+
     it('refuses a reused revision token', () => {
       const authority = published()
       authority.review()
