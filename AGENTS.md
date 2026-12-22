@@ -108,8 +108,6 @@ supports TypeScript 7.
 
 Run `pnpm exec vitest run` for TypeScript tests. For Rust feedgen changes, run `cargo fmt --all --check`, `cargo clippy --locked -p stratos-feedgen-ng --all-targets -- -D warnings`, and `cargo test --locked -p stratos-feedgen-ng`. Use `test/feedgen-harness/` for privacy, recovery and parity contracts. When creating mock data, use names and places from popular 90s anime. For behavioral TypeScript changes requiring tests, follow the scoped mutation-testing gate in [test/README.md](test/README.md#mutation-testing-for-typescript-changes).
 
-To run the gates in a local Kubernetes cluster, use [the kind environment](test/README.md#kubernetes-test-environment-kind).
-
 ## Commit and Pull Request Guidelines
 
 **Do not copy the tone of the existing git history.** An agent wrote much of it.

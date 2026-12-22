@@ -489,68 +489,7 @@ The stage needs a working admin OAuth login (the operator DID is injected into
 The `Bearer <did>` auth validates against OAuth sessions first, then falls back to enrollment check.
 Re-run `test-enrollment.ts` if authentication fails.
 
-## Kubernetes test environment (kind)
-
-The kind environment runs the gates in a Kubernetes cluster on your machine. The
-tests run in a pod, and Postgres runs as a cluster service. The gates request 4
-CPUs and Postgres requests 1 more.
-
-Use it when `pnpm test` fails on container startup or on timeouts. A busy
-container daemon causes both, because each Postgres suite starts its own
-container. Plain `pnpm test` still works with Docker, and needs no cluster.
-
-You need `flock`, `git`, `kind`, `kubectl` and rootless `podman`.
-
-```bash
-test/kind/run.sh up     # create the cluster and wait for Postgres
-test/kind/run.sh gates  # run the gates on this checkout
-test/kind/run.sh down   # delete the cluster
-```
-
-`gates` refuses a checkout with uncommitted changes, or with untracked files that
-git does not ignore. It copies the tracked files, so it tests the commit. The Job
-installs with the frozen lockfile. Then it runs the format check, lint, build,
-the two generated client checks, typecheck, the root tests and the core tests. It
-runs every step, and exits non-zero if a step fails. It also fails when the run
-leaves a test database on the server, and it drops that database. It fails when
-the checkout's commit or cleanliness changes before the pod finishes its copy. If
-the run is interrupted or a command fails, it stops its Job, waits for the pod
-to stop, and drops the databases that the run created. A new run first deletes the
-Jobs of earlier runs and waits for them to stop. `down` refuses to run while a gates run holds the lock. After a hard kill of `run.sh`, the databases of the killed run stay until `down`. It prints the
-log directory on the last line. Set `STRATOS_KIND_LOG_DIR` to choose another
-parent directory.
-
-The cluster mounts one checkout, read-only. Run `down` and then `up` to move it to
-another checkout. The script keeps its kubeconfig and its ownership record in
-`~/.local/state/stratos-kind`, or in `STRATOS_KIND_STATE_DIR`. It creates that
-directory, and refuses a directory that it did not create. It refuses to act on a
-cluster that it did not create. It does not change `~/.kube/config`.
-`XDG_DATA_HOME` selects the podman storage. Run all three commands with the same
-value, or the script refuses to continue.
-
-If `up` stops after it created the node but before it recorded the node ID, every
-command refuses the cluster, because the script cannot show that it created it.
-To recover, check by hand that `podman container inspect stratos-kind-control-plane`
-is the container that you started, with the image and the checkout mount that
-`test/kind/cluster.yaml` names. Then run
-`KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name stratos-kind --kubeconfig ~/.local/state/stratos-kind/kubeconfig`,
-with the same `XDG_DATA_HOME` (and `STRATOS_KIND_STATE_DIR`, if you set it) as
-`up`. Without the provider variable, kind may look at Docker instead of podman.
-If `podman network ls` still lists `stratos-kind` and you created it, remove it with
-`podman network rm stratos-kind`. Then run `up` again. Never delete a container that you
-cannot identify.
-
-`test/kind/run-test.sh` drives `run.sh gates` with stub `kind`, `kubectl` and `podman`.
-It checks the success, failed job, interrupted run, failed command and changed
-checkout cases. It needs no cluster.
-
-The gate scripts come from the checkout under test. Read the changes to
-`test/kind/` before you trust a run.
-
-The cluster is one podman container. `up` raises its task limit to 16384, because
-the podman default of 2048 stops the parallel workers.
-
-### Test Postgres URL
+## Test Postgres URL
 
 `STRATOS_TEST_POSTGRES_URL` holds an admin connection URL for a Postgres server.
 When it is set, each suite creates a database with a unique name on that server,
@@ -558,8 +497,7 @@ and drops it afterwards. No test container starts. The user in the URL must be
 able to create databases. When it is not set, each suite starts a container
 through Testcontainers.
 
-The Job sets the variable. Unlike a test container, the shared server allows 1000
-connections and runs with `fsync` off. Use it only for tests.
+Use a server that holds only test data.
 
 ## Mutation testing for TypeScript changes
 
