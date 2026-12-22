@@ -102,6 +102,17 @@ require_mounted_checkout() {
     die "the cluster mounts $mounted, not $CHECKOUT; run 'down' there, then 'up' here"
 }
 
+# A gates run compares databases against its baseline, so no command may change
+# the cluster under it. Holds the lock until the script ends. Processes that
+# outlive the script must not inherit it: start them with 9>&-.
+take_gates_lock() {
+  [ -z "${GATES_LOCK_HELD:-}" ] || return 0
+  [ -d "$STATE_DIR" ] || return 0
+  exec 9>>"$STATE_DIR/gates.lock"
+  flock --nonblock 9 || die "a gates run uses this cluster; stop it first"
+  GATES_LOCK_HELD=1
+}
+
 create_cluster() {
   case "$CHECKOUT" in
     *[\'\"\|\&\\#:]*) die "the checkout path holds a character that the config cannot take" ;;
@@ -112,13 +123,14 @@ create_cluster() {
   fi
 
   create_state_dir
+  take_gates_lock
   rm -f "$STATE_DIR/node-id"
   podman_storage >"$STATE_DIR/podman-storage"
   sed "s|__STRATOS_CHECKOUT__|$CHECKOUT|" "$KIND_DIR/cluster.yaml" >"$STATE_DIR/cluster.yaml"
 
   local status=0
   kind create cluster --config "$STATE_DIR/cluster.yaml" \
-    --kubeconfig "$KUBECONFIG_FILE" --wait 5m || status=$?
+    --kubeconfig "$KUBECONFIG_FILE" --wait 5m 9>&- || status=$?
   # kind keeps the network when it fails, so record it in both cases.
   if podman network exists "$NETWORK"; then
     podman network inspect --format '{{.ID}}' "$NETWORK" >"$STATE_DIR/network-id"
@@ -130,6 +142,7 @@ create_cluster() {
 }
 
 up() {
+  take_gates_lock
   if cluster_exists; then
     require_owned_cluster
     require_mounted_checkout
@@ -208,20 +221,49 @@ stop_earlier_gates() {
   kube_ns delete "${earlier[@]}" --ignore-not-found --cascade=foreground
 }
 
+# Succeeds when the Job is gone and no pod of it is left.
+job_stopped() {
+  local pods
+  kube_ns delete job,configmap "$1" --ignore-not-found --cascade=foreground || return 1
+  pods="$(kube_ns get pods --selector "job-name=$1" --output name)" || return 1
+  [ -z "$pods" ]
+}
+
+# Ends the log follower. It ends by itself once the pod is gone; otherwise it
+# would block, so it gets a few seconds and then a kill.
+end_log_follower() {
+  local pid="$1" waited=0
+  [ -n "$pid" ] || return 0
+  while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 20 ]; do
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    pkill -P "$pid" 2>/dev/null
+    kill "$pid" 2>/dev/null
+  fi
+  wait "$pid" 2>/dev/null
+}
+
 # Runs on any exit of a gates run that did not finish: a signal, or a failed
-# command under set -e. It stops this run's Job, waits for its pod to stop, and
-# drops the databases that this run created. It keeps the exit status.
+# command under set -e. It stops this run's Job and, only when the pod is gone,
+# drops the databases that this run created. A pod that may still run could
+# create more, so then the databases stay. It keeps the exit status.
 abort_gates() {
   local status=$?
   set +e
   trap - EXIT INT TERM HUP
   echo "stratos-kind: gates run $GATES_JOB did not finish; stopping it" >&2
-  kube_ns delete job,configmap "$GATES_JOB" --ignore-not-found --cascade=foreground
-  [ -z "$GATES_LOGS_PID" ] || wait "$GATES_LOGS_PID"
-  if list_databases >"$GATES_LOG_DIR/databases-after.txt"; then
-    drop_leaked_databases "$GATES_LOG_DIR"
+  if job_stopped "$GATES_JOB"; then
+    end_log_follower "$GATES_LOGS_PID"
+    if list_databases >"$GATES_LOG_DIR/databases-after.txt"; then
+      drop_leaked_databases "$GATES_LOG_DIR"
+    else
+      echo "stratos-kind: cannot list databases; $GATES_JOB may have left some" >&2
+    fi
   else
-    echo "stratos-kind: cannot list databases; $GATES_JOB may have left some" >&2
+    end_log_follower "$GATES_LOGS_PID"
+    echo "stratos-kind: $GATES_JOB may still be running; its databases stay. Run 'down', or delete the Job, and drop stratos_test_* databases by hand" >&2
   fi
   exit "$status"
 }
@@ -350,12 +392,7 @@ gates() {
 }
 
 down() {
-  # A gates run compares databases against its baseline. Deleting the cluster
-  # under it would let it drop the databases of the next cluster.
-  if [ -d "$STATE_DIR" ]; then
-    exec 9>>"$STATE_DIR/gates.lock"
-    flock --nonblock 9 || die "a gates run uses this cluster; stop it first"
-  fi
+  take_gates_lock
   if cluster_exists; then
     require_owned_cluster
     kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE"
