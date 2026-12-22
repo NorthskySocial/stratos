@@ -52,9 +52,11 @@ request never carries a current time, a boolean right or an executed marker.
 | Delegated action, adopted                   | Lane 006, and a current adoption whose organization DID is the resource's shared DID.                                                                                     |
 | Audit read                                  | Keeper: direct keeper. Space or resource manager: a lane 002 manager role.                                                                                                |
 
-The manager rules in this table count group grants only. Archive and restore,
-audit read, and every other use of the `managesSpace` fact do not count a direct
-`manager` grant to a person. A manager role comes from a group membership.
+Archive and restore, and the audit read of a space or resource manager, count
+group grants only. They use `managesSpace`, which asks for a manager role through
+a group membership, so a direct `manager` grant to a person does not satisfy
+them. Delivery status, share and unshare use an audience path instead, and a
+direct `manager` grant still gives one.
 
 ### Which scenario carries each cross-lane rule
 
