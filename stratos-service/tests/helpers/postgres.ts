@@ -43,8 +43,9 @@ async function createTestDatabase(adminUrl: string): Promise<TestPostgres> {
 }
 
 /**
- * The admin URL with its database replaced. The driver lets a `dbname` query
- * option override the path, so the rewrite drops it. Other options stay.
+ * The admin URL with its database replaced. The driver lets the `dbname` query
+ * option override the path, and sends every `database` query option in the
+ * startup packet after the path's value, so the rewrite drops both. Other options stay.
  * A URL with several hosts is not supported.
  */
 export function databaseUrlFor(adminUrl: string, database: string): string {
@@ -58,6 +59,7 @@ export function databaseUrlFor(adminUrl: string, database: string): string {
   }
   url.pathname = `/${database}`
   url.searchParams.delete('dbname')
+  url.searchParams.delete('database')
   return url.toString()
 }
 

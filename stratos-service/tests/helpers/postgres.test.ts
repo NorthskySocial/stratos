@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import postgres from 'postgres'
 import { databaseUrlFor } from './postgres.js'
 
+// The driver sends `{ database, ...connection }` in the startup packet, so a
+// `database` entry in `connection` wins over the path.
 function selectedDatabase(url: string): string | null {
   const client = postgres(url, { max: 1 })
-  const { database } = client.options
+  const { database, connection } = client.options
   void client.end()
-  return database
+  return (connection as { database?: string }).database ?? database
 }
 
 describe('databaseUrlFor', () => {
@@ -14,6 +16,8 @@ describe('databaseUrlFor', () => {
     'postgres://u:p@db.example:5432/postgres',
     'postgres://u:p@db.example:5432/postgres?dbname=other',
     'postgres://u:p@db.example:5432/postgres?dbname=other&sslmode=require',
+    'postgres://u:p@db.example:5432/postgres?database=other',
+    'postgres://u:p@db.example:5432/postgres?database=other&dbname=more',
   ])('makes the driver select the new database for %s', (adminUrl) => {
     const url = databaseUrlFor(adminUrl, 'stratos_test_abc')
     expect(selectedDatabase(url)).toBe('stratos_test_abc')
@@ -28,6 +32,7 @@ describe('databaseUrlFor', () => {
     )
     expect(url.searchParams.get('sslmode')).toBe('require')
     expect(url.searchParams.has('dbname')).toBe(false)
+    expect(url.searchParams.has('database')).toBe(false)
     expect(url.username).toBe('u')
   })
 
