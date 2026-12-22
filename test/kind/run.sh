@@ -199,8 +199,10 @@ $changes" >&2
 # Earlier runs that were killed hard can leave a Job that still writes
 # databases. Delete them and wait until their pods stop, before the baseline.
 stop_earlier_gates() {
-  local earlier
-  mapfile -t earlier < <(kube_ns get jobs,configmaps --output name | grep -E '/stratos-kind-gates-' || true)
+  local listing earlier
+  # A failed list must stop the run, so it is not part of the pipeline.
+  listing="$(kube_ns get jobs,configmaps --output name)"
+  mapfile -t earlier < <(grep -E '/stratos-kind-gates-' <<<"$listing" || true)
   [ "${#earlier[@]}" -gt 0 ] || return 0
   echo "stratos-kind: deleting earlier gates runs: ${earlier[*]}" >&2
   kube_ns delete "${earlier[@]}" --ignore-not-found --cascade=foreground
@@ -212,7 +214,7 @@ stop_earlier_gates() {
 abort_gates() {
   local status=$?
   set +e
-  trap - EXIT INT TERM
+  trap - EXIT INT TERM HUP
   echo "stratos-kind: gates run $GATES_JOB did not finish; stopping it" >&2
   kube_ns delete job,configmap "$GATES_JOB" --ignore-not-found --cascade=foreground
   [ -z "$GATES_LOGS_PID" ] || wait "$GATES_LOGS_PID"
@@ -300,6 +302,7 @@ gates() {
   trap abort_gates EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  trap 'exit 129' HUP
   kube_ns create configmap "$job" --from-file="$run_files"
   sed "s|__JOB_NAME__|$job|g" "$KIND_DIR/gates-job.yaml" | kube create -f -
 
@@ -307,7 +310,8 @@ gates() {
   # The gates container starts after the init container finished the copy.
   if wait_for_gates_container "$job" && require_unchanged_checkout "$recorded_head"; then
     pod="$(pod_field "$job" .metadata.name)"
-    kube_ns logs --follow "$pod" --container gates | tee "$log_dir/stream.log" &
+    # The follower must not hold the lock after a hard kill of this script.
+    { kube_ns logs --follow "$pod" --container gates | tee "$log_dir/stream.log"; } 9>&- &
     logs_pid=$!
     GATES_LOGS_PID="$logs_pid"
     if wait_for_results "$pod" "$job" &&
@@ -335,7 +339,7 @@ gates() {
   kube_ns delete configmap "$job" --ignore-not-found
   list_databases >"$log_dir/databases-after.txt"
   drop_leaked_databases "$log_dir" || status=1
-  trap - EXIT INT TERM
+  trap - EXIT INT TERM HUP
 
   if [ -f "$log_dir/steps/summary.txt" ]; then
     echo "--- $job"
@@ -346,6 +350,12 @@ gates() {
 }
 
 down() {
+  # A gates run compares databases against its baseline. Deleting the cluster
+  # under it would let it drop the databases of the next cluster.
+  if [ -d "$STATE_DIR" ]; then
+    exec 9>>"$STATE_DIR/gates.lock"
+    flock --nonblock 9 || die "a gates run uses this cluster; stop it first"
+  fi
   if cluster_exists; then
     require_owned_cluster
     kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE"
@@ -358,7 +368,7 @@ down() {
   fi
   rm -f "$STATE_DIR/node-id" "$STATE_DIR/network-id" "$STATE_DIR/checkout" \
     "$STATE_DIR/cluster.yaml" "$STATE_DIR/podman-storage" \
-    "$STATE_DIR/gates.lock" "$KUBECONFIG_FILE"
+    "$KUBECONFIG_FILE"
 }
 
 [ "$#" -eq 1 ] || die "usage: $0 up|gates|down"

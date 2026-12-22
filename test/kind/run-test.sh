@@ -44,21 +44,30 @@ S
   cat >"$ROOT/bin/kubectl" <<'S'
 #!/usr/bin/env bash
 # Drops the leading --kubeconfig, --context and --namespace options.
-while [ "${1:-}" = --kubeconfig ] || [ "${1:-}" = --context ] || [ "${1:-}" = --namespace ]; do shift 2; done
+context="" namespace=""
+while [ "${1:-}" = --kubeconfig ] || [ "${1:-}" = --context ] || [ "${1:-}" = --namespace ]; do
+  [ "$1" != --context ] || context="$2"
+  [ "$1" != --namespace ] || namespace="$2"
+  shift 2
+done
 echo "$*" >>"$CALLS"
+# Every call must stay in the script's own cluster and namespace.
+# Only `create -f -` takes its namespace from the manifest.
+[ "$context" = kind-stratos-kind ] && { [ "$namespace" = stratos-kind ] || [ "$*" = "create -f -" ]; } || echo "$*" >>"$SCENARIO_DIR/scope-errors"
 S_DIR="$SCENARIO_DIR"
 case "$1" in
   rollout) exit 0 ;;
   get)
     case "$2" in
       jobs,configmaps)
+        [ "$SCENARIO" != listfail ] || exit 1
         [ ! -f "$S_DIR/earlier" ] || echo job.batch/stratos-kind-gates-old ;;
       pods)
         case "$*" in
           *running.startedAt*)
             if [ "$SCENARIO" = moved ] && [ ! -f "$S_DIR/moved" ]; then
               touch "$S_DIR/moved"
-              git -C "$REPO" commit -q --allow-empty -m moved
+              git -C "$REPO" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q --allow-empty -m moved
             elif [ "$SCENARIO" = dirty ] && [ ! -f "$S_DIR/moved" ]; then
               touch "$S_DIR/moved"
               echo x >"$REPO/untracked"
@@ -79,7 +88,7 @@ case "$1" in
       *"DROP DATABASE"*)
         db="$(grep -oE 'stratos_test_[0-9a-f]+' <<<"$*")"
         grep -vx "$db" "$S_DIR/dbs" >"$S_DIR/dbs.new"; mv "$S_DIR/dbs.new" "$S_DIR/dbs" ;;
-      *"test -e /work/logs/exit-status"*) [ "$SCENARIO" != signal ] || exit 1 ;;
+      *"test -e /work/logs/exit-status"*) case "$SCENARIO" in signal | killed) exit 1 ;; esac ;;
     esac
     exit 0 ;;
   create)
@@ -91,7 +100,7 @@ case "$1" in
     fi
     exit 0 ;;
   logs)
-    if [ "$SCENARIO" = signal ]; then
+    if [ "$SCENARIO" = signal ] || [ "$SCENARIO" = killed ]; then
       while [ ! -f "$S_DIR/job-deleted" ]; do sleep 0.2; done
     else
       echo log-line
@@ -120,7 +129,7 @@ setup() {
   rm -f "$REPO/test/kind/run-test.sh"
   git -C "$REPO" init -q
   git -C "$REPO" add -A
-  git -C "$REPO" -c user.name=t -c user.email=t@t.invalid commit -q -m init
+  git -C "$REPO" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m init
   REPO="$(cd "$REPO" && pwd -P)"
   export REPO
   : >"$CALLS"
@@ -139,7 +148,12 @@ run_gates() {
   bash "$REPO/test/kind/run.sh" gates >"$SCENARIO_DIR/out.log" 2>&1
 }
 
+expect_scope() {
+  [ ! -s "$SCENARIO_DIR/scope-errors" ] || fail "$CURRENT: a call left the cluster or namespace: $(head -1 "$SCENARIO_DIR/scope-errors")"
+}
+
 expect_db_state() {
+  expect_scope
   grep -qx stratos_test_ffff "$SCENARIO_DIR/dbs" || fail "$CURRENT: dropped a database it did not create"
 }
 
@@ -163,6 +177,7 @@ run_gates
 expect "jobfail exit" "$?" 1
 expect_no_call 'delete job,configmap'
 grep -q 'gates exit 1' "$SCENARIO_DIR/out.log" || fail "jobfail: no result line"
+expect_scope
 
 setup createfail
 run_gates
@@ -171,6 +186,41 @@ expect_call 'delete job,configmap stratos-kind-gates-.* --ignore-not-found --cas
 grep -q 'did not finish' "$SCENARIO_DIR/out.log" || fail "createfail: no abort message"
 ! grep -qx stratos_test_abc123 "$SCENARIO_DIR/dbs" || fail "createfail: left the database that the run created"
 expect_db_state
+
+setup listfail
+touch "$SCENARIO_DIR/earlier"
+run_gates
+[ "$?" -ne 0 ] || fail "listfail: the run went on after the list of earlier runs failed"
+expect_no_call '^create '
+expect_no_call 'DROP DATABASE'
+expect_no_call 'SELECT datname'
+
+setup down-locked
+flock "$SCENARIO_DIR/state/gates.lock" sleep 30 &
+holder=$!
+sleep 0.5
+bash "$REPO/test/kind/run.sh" down >"$SCENARIO_DIR/out.log" 2>&1
+[ "$?" -ne 0 ] || fail "down-locked: down ran while a gates run held the lock"
+kill "$holder"
+wait "$holder" 2>/dev/null
+[ -e "$SCENARIO_DIR/state/gates.lock" ] || fail "down-locked: removed the lock file"
+
+setup killed
+bash "$REPO/test/kind/run.sh" gates >"$SCENARIO_DIR/out.log" 2>&1 &
+pid=$!
+for _ in $(seq 100); do [ -f "$SCENARIO_DIR/job-created" ] && break; sleep 0.1; done
+sleep 1
+kill -KILL "$pid"
+wait "$pid" 2>/dev/null
+# A short sleep of the killed script may still hold the lock for a few seconds.
+released=""
+for _ in $(seq 100); do
+  flock --nonblock "$SCENARIO_DIR/state/gates.lock" true && released=1 && break
+  sleep 0.1
+done
+[ -n "$released" ] ||
+  fail "killed: the log follower still holds the lock"
+touch "$SCENARIO_DIR/job-deleted"
 
 setup signal
 bash "$REPO/test/kind/run.sh" gates >"$SCENARIO_DIR/out.log" 2>&1 &
@@ -181,6 +231,8 @@ kill -TERM "$pid"
 wait "$pid"
 expect "signal exit" "$?" 143
 expect_call 'delete job,configmap stratos-kind-gates-.* --ignore-not-found --cascade=foreground'
+[ "$(line_of '^delete job,configmap')" -lt "$(line_of 'DROP DATABASE')" ] ||
+  fail "signal: dropped a database before the Job was deleted"
 ! grep -qx stratos_test_abc123 "$SCENARIO_DIR/dbs" || fail "signal: left the database that the run created"
 expect_db_state
 
@@ -190,6 +242,7 @@ for drift in moved dirty; do
   expect "$drift exit" "$?" 1
   expect_no_call '^cp '
   expect_call 'delete job stratos-kind-gates-.* --ignore-not-found --cascade=foreground'
+  expect_scope
   grep -qE 'moved from|changed during the copy' "$SCENARIO_DIR/out.log" || fail "$drift: no drift message"
 done
 
