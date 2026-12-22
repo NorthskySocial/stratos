@@ -1074,7 +1074,7 @@ describe('seam schemas', () => {
         'a legacy spelling',
         {
           spaceUri: mars,
-          placementUri: 'at://did:plc:bebop/space/zone.stratos.space.feed/mars',
+          placementUri: 'at://did:plc:bebop/space/zone.stratos.space.feed/mars', // legacy
         },
       ],
       ['two invalid URIs', { spaceUri: 'mars', placementUri: 'post' }],

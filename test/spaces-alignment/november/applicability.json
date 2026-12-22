@@ -674,6 +674,17 @@
       "evidence": "ls lexicons/zone/stratos/sync; stratos-service/src/features/pull-sync/handler.ts."
     },
     {
+      "id": "custom-offline-shared-resource-model",
+      "promptSection": "custom",
+      "surface": "Offline shared-resource model: placements and audit scopes named by space URI",
+      "ownership": "production-owned",
+      "paths": ["stratos-core/src/shared-resource"],
+      "workstream": "none",
+      "status": "done",
+      "decision": "custom, not renamed: the model reads and writes canonical at:space URIs through the Stratos parsers. It has no endpoint, storage or Lexicon.",
+      "evidence": "rg -n \"spaces/domain\" stratos-core/src/shared-resource; stratos-core/src/spaces/domain.ts."
+    },
+    {
       "id": "uri-core-parser-formatter",
       "promptSection": "base",
       "surface": "Core space and record URI parser and formatter",
