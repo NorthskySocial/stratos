@@ -76,6 +76,57 @@ utilizes `fast-check` for property-based testing in certain modules.
 pnpm run test
 ```
 
+## Shared resources (offline model)
+
+`src/shared-resource/workflow.ts` composes the shared-resource domain rules of
+Stratos ADR 001. It is an internal entry that tests use. The package does not
+export it, and no service hosts it. The
+[design page](../docs/design/shared-resources-adr-001.md) lists its decisions and
+limits.
+
+`startWorkflow(seed, environment)` admits one seed. The environment supplies the
+clock and the external evidence. Each operation in `workflowOperations` takes the
+state, an authenticated actor and a plain-data request. It returns the next state,
+or a refusal with the identical state.
+
+### Two readers
+
+Rei manages the workshop and planning spaces. Kensuke reads the workshop space.
+Shinji reads the planning space. Both placements already serve revision 1.
+
+```ts
+function run(name: WorkflowOperationName, actor: unknown, request: object) {
+  const outcome = workflowOperations[name](state, actor, request)
+  state = outcome.state
+  return outcome
+}
+
+run('reviewAudience', rei, { resource: handbook })
+run('saveEdit', rei, {
+  resource: handbook,
+  expectedHead: { token: 'handbook-1', ordinal: 1 },
+  audienceVersion: 3,
+  token: 'handbook-2',
+  content: 'Second',
+  operationId: 'edit-2',
+})
+
+// The environment reports success for the workshop and failure for planning.
+const [toWorkshop, toPlanning] = state.publications[0].audience
+const revision = { token: 'handbook-2', ordinal: 2 }
+const key = { resource: handbook, revision }
+run('deliverPublication', rei, { key: { ...key, ...toWorkshop } })
+run('deliverPublication', rei, { key: { ...key, ...toPlanning } })
+
+run('readLatest', kensuke, { resource: handbook }) // revision 2
+run('readLatest', shinji, { resource: handbook }) // revision 1
+run('readRevision', shinji, { reference: key }) // refused: missing
+```
+
+Shinji cannot tell that revision 2 exists. A retry of the planning delivery does
+not make revision 3. The test `scenario (c)` in
+`tests/shared-resource-workflow.test.ts` asserts this behaviour.
+
 ## License
 
 MIT

@@ -19,6 +19,7 @@
     "src/storage/enrollment-store.ts",
     "src/repo/export.ts",
     "src/moderation/**/*.ts",
+    "src/shared-resource/**/*.ts",
     "!src/**/index.ts",
     "!src/**/*.d.ts"
   ],

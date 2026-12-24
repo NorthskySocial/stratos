@@ -7,26 +7,25 @@ import type {
   BlobStore,
   BlobStoreCreator,
 } from '@northskysocial/stratos-core'
-import {
-  PostgreSqlContainer,
-  type StartedPostgreSqlContainer,
-} from '@testcontainers/postgresql'
+import { PostgreSqlContainer } from '@testcontainers/postgresql'
+import { startTestPostgres, type TestPostgres } from './postgres.js'
 
-let pgContainer: StartedPostgreSqlContainer | null = null
+let testPostgres: TestPostgres | null = null
 
 export async function startPostgresContainer(): Promise<string> {
-  pgContainer = await new PostgreSqlContainer('postgres:19-alpine')
-    .withDatabase('stratos_test')
-    .withUsername('stratos')
-    .withPassword('stratos')
-    .start()
-  return pgContainer.getConnectionUri()
+  testPostgres = await startTestPostgres(
+    new PostgreSqlContainer('postgres:19-alpine')
+      .withDatabase('stratos_test')
+      .withUsername('stratos')
+      .withPassword('stratos'),
+  )
+  return testPostgres.connectionString
 }
 
 export async function stopPostgresContainer(): Promise<void> {
-  if (pgContainer) {
-    await pgContainer.stop()
-    pgContainer = null
+  if (testPostgres) {
+    await testPostgres.stop()
+    testPostgres = null
   }
 }
 

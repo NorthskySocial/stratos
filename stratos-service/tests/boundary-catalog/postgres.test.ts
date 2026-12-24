@@ -1,8 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import {
-  PostgreSqlContainer,
-  type StartedPostgreSqlContainer,
-} from '@testcontainers/postgresql'
 import { sql } from 'drizzle-orm'
 import {
   createServicePgDb,
@@ -15,19 +11,19 @@ import { migratePgBoundaries } from '../../src/features/boundary/migrate.js'
 import { initialBoundaryDefinitions } from '../../src/features/boundary/configuration.js'
 import { PgEnrollmentStoreWriter } from '../../src/infra/storage/postgres/enrollment-store.js'
 import { createTestConfig } from '../utils/index.js'
+import { startTestPostgres, type TestPostgres } from '../helpers/postgres.js'
 import { ENGINEERING, SERVICE, settings } from './helpers.js'
 import type { BoundaryCatalogStore } from '@northskysocial/stratos-core'
 
 describe('Postgres boundary catalog', () => {
-  let container: StartedPostgreSqlContainer | undefined
+  let testPostgres: TestPostgres | undefined
   let db: ServicePgDb
   let otherDb: ServicePgDb
   let store: BoundaryCatalogStore
   beforeAll(async () => {
     const connection = process.env.BOUNDARY_TEST_POSTGRES_URL
-    if (!connection)
-      container = await new PostgreSqlContainer('postgres:19-alpine').start()
-    const url = connection ?? container!.getConnectionUri()
+    if (!connection) testPostgres = await startTestPostgres()
+    const url = connection ?? testPostgres!.connectionString
     db = createServicePgDb(url)
     otherDb = createServicePgDb(url)
     await migrateServicePgDb(db)
@@ -51,7 +47,7 @@ describe('Postgres boundary catalog', () => {
   afterAll(async () => {
     if (db) await closeServicePgDb(db)
     if (otherDb) await closeServicePgDb(otherDb)
-    await container?.stop()
+    await testPostgres?.stop()
   }, 60_000)
   it('persists definitions, optimistic revisions, queues, and irreversible removal', async () => {
     const raw = new PgEnrollmentStoreWriter(db)

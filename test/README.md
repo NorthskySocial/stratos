@@ -489,6 +489,16 @@ The stage needs a working admin OAuth login (the operator DID is injected into
 The `Bearer <did>` auth validates against OAuth sessions first, then falls back to enrollment check.
 Re-run `test-enrollment.ts` if authentication fails.
 
+## Test Postgres URL
+
+`STRATOS_TEST_POSTGRES_URL` holds an admin connection URL for a Postgres server.
+When it is set, each suite creates a database with a unique name on that server,
+and drops it afterwards. No test container starts. The user in the URL must be
+able to create databases. When it is not set, each suite starts a container
+through Testcontainers.
+
+Use a server that holds only test data.
+
 ## Mutation testing for TypeScript changes
 
 Mutation testing (StrykerJS) exists to validate that tests actually catch regressions — it is the

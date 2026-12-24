@@ -27,7 +27,7 @@ pnpm exec vitest run
 
 ## PostgreSQL integration tests
 
-`postgres-integration.test.ts` exercises the Postgres storage backend against a real database. The test starts its own throwaway `postgres:19-alpine` container through Testcontainers (`startPostgresContainer()` in `helpers/test-env.ts`), so it needs no database URL or compose file. It does need a container runtime that Testcontainers can reach, such as Docker or Podman, and it fails in `beforeAll` when none is available. The other Postgres tests (`boundary-audit-postgres.test.ts`, `boundary-catalog/postgres.test.ts`, `service-boundary-admission.test.ts`) start containers the same way.
+`postgres-integration.test.ts` exercises the Postgres storage backend against a real database. It gets the database from `startPostgresContainer()` in `helpers/test-env.ts`. When `STRATOS_TEST_POSTGRES_URL` is set, the helper creates a database on that server, and no container starts. When it is not set, the helper starts a throwaway `postgres:19-alpine` container through Testcontainers. The test then needs a container runtime that Testcontainers can reach, such as Docker or Podman, and it fails in `beforeAll` when none is available. The other Postgres tests (`boundary-audit-postgres.test.ts`, `boundary-catalog/postgres.test.ts`, `service-boundary-admission.test.ts`) follow the same rule.
 
 ### Running
 
@@ -61,10 +61,10 @@ Each actor gets an isolated Postgres schema (`actor_{hash}`). Schemas are cleane
 
 Shared test utilities live in `helpers/test-env.ts`:
 
-| Export                         | Purpose                                    |
-| ------------------------------ | ------------------------------------------ |
-| `cborToRecord()`               | Test stub for CBOR→record deserialization  |
-| `createCid()`                  | Generate a CID from a string or bytes      |
-| `createMockBlobStoreCreator()` | Factory returning per-DID mock blob stores |
-| `startPostgresContainer()`     | Start a Postgres container, return its URL |
-| `stopPostgresContainer()`      | Stop the container started above           |
+| Export                         | Purpose                                             |
+| ------------------------------ | --------------------------------------------------- |
+| `cborToRecord()`               | Test stub for CBOR→record deserialization           |
+| `createCid()`                  | Generate a CID from a string or bytes               |
+| `createMockBlobStoreCreator()` | Factory returning per-DID mock blob stores          |
+| `startPostgresContainer()`     | Create a test database or container, return its URL |
+| `stopPostgresContainer()`      | Remove the database or container created above      |
