@@ -2,7 +2,7 @@
 # Build from the workspace root:
 # docker build -f stratos-feedgen-ng/Dockerfile -t stratos-feedgen-ng:rehearsal .
 
-FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS builder
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 
 WORKDIR /workspace
 ENV RUSTUP_TOOLCHAIN=1.100.0
