@@ -17,7 +17,7 @@
     "test:e2e:docker": "./scripts/e2e-docker.sh"
   },
   "dependencies": {
-    "@atcute/cbor": "^2.3.8",
+    "@atcute/cbor": "^2.3.9",
     "@atproto/api": "^0.32.11",
     "@atproto/crypto": "^0.5.8",
     "@atproto/lexicon": "^0.7.25",
