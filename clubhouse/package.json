@@ -14,7 +14,7 @@
     "@atproto/oauth-client-browser": "^0.5.22",
     "@northskysocial/stratos-browser": "workspace:*",
     "@northskysocial/stratos-client": "workspace:*",
-    "@sentry/svelte": "^11.28.0",
+    "@sentry/svelte": "^11.29.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
     "svelte": "^5.61.1",
@@ -22,7 +22,7 @@
     "vite": "^8.4.4"
   },
   "devDependencies": {
-    "@sentry/vite-plugin": "^11.28.0",
+    "@sentry/vite-plugin": "^11.29.0",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^26.6.12",
     "jsdom": "^31.3.0",
