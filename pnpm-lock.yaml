@@ -485,8 +485,8 @@ importers:
         specifier: ^4.23.16
         version: 4.23.16
       ws:
-        specifier: ^8.23.3
-        version: 8.23.3
+        specifier: ^8.23.4
+        version: 8.23.4
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -534,8 +534,8 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
       axios:
-        specifier: ^1.22.0
-        version: 1.22.0(debug@4.4.3(supports-color@11.0.0))(supports-color@11.0.0)
+        specifier: ^1.23.0
+        version: 1.23.0(debug@4.4.3(supports-color@11.0.0))(supports-color@11.0.0)
       eslint:
         specifier: ^10.17.0
         version: 10.17.0(jiti@2.7.0)(supports-color@11.0.0)
@@ -3030,8 +3030,8 @@ packages:
   await-lock@3.0.0:
     resolution: {integrity: sha512-eO6fLiSnrJrMdjWMNK8zbVRXPs2TKJg78iKZd9wDpN3na5tcoV6EoeiOlMgk2QaAQ1gIrK1YuMsJHXWqz89tSA==}
 
-  axios@1.22.0:
-    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
+  axios@1.23.0:
+    resolution: {integrity: sha512-S/cGPf+AbgUwF3JU0/oGMEcYCKIcO7srHhHN+Y72g1cP/3pk/S0a7jF8plEXjc+d4QxmTshmK3m7tvSYnEYuCQ==}
 
   axobject-query@4.1.0:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
@@ -5796,8 +5796,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.23.3:
-    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -6439,7 +6439,7 @@ snapshots:
 
   '@atproto/ws-client@0.2.4':
     dependencies:
-      ws: 8.23.3
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -6461,7 +6461,7 @@ snapshots:
       http-errors: 2.0.1
       mime-types: 3.0.2
       rate-limiter-flexible: 2.4.2
-      ws: 8.23.3
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -7493,7 +7493,7 @@ snapshots:
   '@libsql/isomorphic-ws@0.1.5':
     dependencies:
       '@types/ws': 8.18.2
-      ws: 8.23.3
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -8568,7 +8568,7 @@ snapshots:
 
   await-lock@3.0.0: {}
 
-  axios@1.22.0(debug@4.4.3(supports-color@11.0.0))(supports-color@11.0.0):
+  axios@1.23.0(debug@4.4.3(supports-color@11.0.0))(supports-color@11.0.0):
     dependencies:
       follow-redirects: 1.16.3(debug@4.4.3(supports-color@11.0.0))
       form-data: 4.0.6
@@ -11470,7 +11470,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.23.3: {}
+  ws@8.23.4: {}
 
   wsl-utils@1.0.1:
     dependencies:
