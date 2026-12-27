@@ -48,7 +48,7 @@
     "@atproto/oauth-scopes": "0.0.0-spaces-alpha-20261124235736",
     "@atproto/oauth-types": "^0.8.1",
     "@atproto/syntax": "^0.7.9",
-    "@atproto/xrpc-server": "^0.13.24",
+    "@atproto/xrpc-server": "^0.13.25",
     "@ipld/dag-cbor": "^11.0.0",
     "@libsql/client": "^0.18.0",
     "@northskysocial/stratos-client": "workspace:*",
