@@ -171,11 +171,11 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@atcute/lexicons@2.1.1)
       '@atcute/car':
-        specifier: ^6.2.0
-        version: 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        specifier: ^6.2.2
+        version: 6.2.2(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/cbor':
-        specifier: ^2.3.8
-        version: 2.3.8(@atcute/cid@2.5.0)
+        specifier: ^2.3.9
+        version: 2.3.9(@atcute/cid@2.5.0)
       '@atcute/cid':
         specifier: ^2.5.0
         version: 2.5.0
@@ -192,15 +192,15 @@ importers:
         specifier: ^2.0.3
         version: 2.0.3(@atcute/identity@2.0.2(@atcute/lexicons@2.1.1)(@typescript/typescript6@6.0.2))(@atcute/lexicons@2.1.1)(@typescript/typescript6@6.0.2)
       '@atcute/multibase':
-        specifier: ^1.2.5
-        version: 1.2.5
+        specifier: ^1.2.6
+        version: 1.2.6
       '@atcute/repo':
         specifier: ^1.1.1
-        version: 1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)(@atcute/lexicons@2.1.1)
+        version: 1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)(@atcute/lexicons@2.1.1)
     devDependencies:
       '@atcute/mst':
         specifier: ^1.1.1
-        version: 1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        version: 1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atproto/crypto':
         specifier: ^0.5.8
         version: 0.5.8
@@ -235,11 +235,11 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@atcute/lexicons@2.1.1)
       '@atcute/car':
-        specifier: ^6.2.0
-        version: 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        specifier: ^6.2.2
+        version: 6.2.2(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/cbor':
-        specifier: ^2.3.8
-        version: 2.3.8(@atcute/cid@2.5.0)
+        specifier: ^2.3.9
+        version: 2.3.9(@atcute/cid@2.5.0)
       '@atcute/cid':
         specifier: ^2.5.0
         version: 2.5.0
@@ -248,10 +248,10 @@ importers:
         version: 5.1.2(@atcute/lexicons@2.1.1)(@typescript/typescript6@6.0.2)
       '@atcute/mst':
         specifier: ^1.1.1
-        version: 1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        version: 1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/uint8array':
-        specifier: ^1.2.1
-        version: 1.2.1
+        specifier: ^1.2.2
+        version: 1.2.2
       '@atproto-labs/fetch':
         specifier: ^0.5.1
         version: 0.5.1
@@ -341,11 +341,11 @@ importers:
         specifier: ^4.0.5
         version: 4.0.5(@atcute/lexicons@2.1.1)
       '@atcute/car':
-        specifier: ^6.2.0
-        version: 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        specifier: ^6.2.2
+        version: 6.2.2(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/cbor':
-        specifier: ^2.3.8
-        version: 2.3.8(@atcute/cid@2.5.0)
+        specifier: ^2.3.9
+        version: 2.3.9(@atcute/cid@2.5.0)
       '@atcute/cid':
         specifier: ^2.5.0
         version: 2.5.0
@@ -354,13 +354,13 @@ importers:
         version: 5.1.2(@atcute/lexicons@2.1.1)(@typescript/typescript6@6.0.2)
       '@atcute/mst':
         specifier: ^1.1.1
-        version: 1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+        version: 1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
       '@atcute/repo':
         specifier: ^1.1.1
-        version: 1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)(@atcute/lexicons@2.1.1)
+        version: 1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)(@atcute/lexicons@2.1.1)
       '@atcute/uint8array':
-        specifier: ^1.2.1
-        version: 1.2.1
+        specifier: ^1.2.2
+        version: 1.2.2
       '@atproto/api':
         specifier: ^0.32.11
         version: 0.32.11
@@ -579,8 +579,8 @@ importers:
   webapp:
     dependencies:
       '@atcute/cbor':
-        specifier: ^2.3.8
-        version: 2.3.8(@atcute/cid@2.5.0)
+        specifier: ^2.3.9
+        version: 2.3.9(@atcute/cid@2.5.0)
       '@atproto/api':
         specifier: ^0.32.11
         version: 0.32.11
@@ -686,14 +686,14 @@ packages:
     peerDependencies:
       '@atcute/lexicons': ^2.0.0
 
-  '@atcute/car@6.2.0':
-    resolution: {integrity: sha512-l/O15TVPhbj/WMvV4iAaf7H+pwcqr9oGgrHx/Dm1y7m58dDPIHSyscqpuumA+J5z+PEdUWRYdTqKkUXzYm+Lew==}
+  '@atcute/car@6.2.2':
+    resolution: {integrity: sha512-Re1VrQLnzanYFL6zINFR+nNt1jfDvFIRDqqqZe4XeHvy4fvvn5I2AhwwsqO0hz9RjX03/Pr83bm+ouPw+nZt0g==}
     peerDependencies:
       '@atcute/cbor': ^2.0.0
-      '@atcute/cid': ^2.0.0
+      '@atcute/cid': ^2.3.0
 
-  '@atcute/cbor@2.3.8':
-    resolution: {integrity: sha512-gazXBcNTr2U3cRaCjfRbq2GKHJnWapUUA3mgehL+0tbVXEty2wf/LIwF9z46gjqjX2DYGGwkybF8lTI3dzHaNQ==}
+  '@atcute/cbor@2.3.9':
+    resolution: {integrity: sha512-jDSLGVZtCmboHXA2cM/IGj0a4yCDCynEOZ1xKRRkU/yzOaATmQx8stJQ4QCGTfOEn25v+bcWQMOHfgzeUQ8g0g==}
     peerDependencies:
       '@atcute/cid': ^2.5.0
 
@@ -728,8 +728,8 @@ packages:
       '@atcute/cbor': ^2.0.0
       '@atcute/cid': ^2.5.0
 
-  '@atcute/multibase@1.2.5':
-    resolution: {integrity: sha512-cReTONgYpQo/VHD3ZmzPNoyBKJgSk1J4h//cvvdVVJBMar+SjlQ/sUXeTjQfuyfmDKv+TLKhmutLcvbMcQ9Rvw==}
+  '@atcute/multibase@1.2.6':
+    resolution: {integrity: sha512-Lm56To8GpvLAQE1gJfrLUulRPvfVMvcjso2dJeMDPD8MQ+L5tvJLS7/NgjUhyBRo1OnXx8dzE9RGyA91e9iyAg==}
 
   '@atcute/repo@1.1.1':
     resolution: {integrity: sha512-MSaIerKFLh+YFdVZ5y+dxVu49U1f+7PpkhWH5wsMy1dbJcFJ8qbIc1MZRwqjmXxyCQ9FPOVeVvbwp//BCkqU9g==}
@@ -738,8 +738,8 @@ packages:
       '@atcute/cid': ^2.5.0
       '@atcute/lexicons': ^2.0.0
 
-  '@atcute/uint8array@1.2.1':
-    resolution: {integrity: sha512-qsDY5lKIutT5FJeVOD3Au0OxqRJjEd5UKm4z7zM0kMQFX4vMKfBIEmBMDAEUpwZXlpxkvGhVZ1PEu67BG9o8cw==}
+  '@atcute/uint8array@1.2.2':
+    resolution: {integrity: sha512-7cHc1hdcTdaPjdgB5B2R3pNPjIBx3PFG/jMnba7ZT1LuWnpVrJ3J3dEHXi2teHQKe6KQp3fqd5ACV040Vhnwrg==}
 
   '@atcute/util-fetch@2.1.0':
     resolution: {integrity: sha512-zn1+4iHoIo7E5XLSCBkPYUd0IwE/tgdLdbqqLrxZrC3e9lB8vpA+v3TryivD+cB6mO4kSJXjCQoaAs0/cbwtyA==}
@@ -5877,23 +5877,23 @@ snapshots:
     dependencies:
       '@atcute/lexicons': 2.1.1
 
-  '@atcute/car@6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)':
+  '@atcute/car@6.2.2(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)':
     dependencies:
-      '@atcute/cbor': 2.3.8(@atcute/cid@2.5.0)
+      '@atcute/cbor': 2.3.9(@atcute/cid@2.5.0)
       '@atcute/cid': 2.5.0
-      '@atcute/uint8array': 1.2.1
+      '@atcute/uint8array': 1.2.2
       '@atcute/varint': 2.0.3
 
-  '@atcute/cbor@2.3.8(@atcute/cid@2.5.0)':
+  '@atcute/cbor@2.3.9(@atcute/cid@2.5.0)':
     dependencies:
       '@atcute/cid': 2.5.0
-      '@atcute/multibase': 1.2.5
-      '@atcute/uint8array': 1.2.1
+      '@atcute/multibase': 1.2.6
+      '@atcute/uint8array': 1.2.2
 
   '@atcute/cid@2.5.0':
     dependencies:
-      '@atcute/multibase': 1.2.5
-      '@atcute/uint8array': 1.2.1
+      '@atcute/multibase': 1.2.6
+      '@atcute/uint8array': 1.2.2
 
   '@atcute/client@5.1.2(@atcute/lexicons@2.1.1)(@typescript/typescript6@6.0.2)':
     dependencies:
@@ -5904,8 +5904,8 @@ snapshots:
 
   '@atcute/crypto@2.4.4':
     dependencies:
-      '@atcute/multibase': 1.2.5
-      '@atcute/uint8array': 1.2.1
+      '@atcute/multibase': 1.2.6
+      '@atcute/uint8array': 1.2.2
       '@noble/secp256k1': 3.2.0
 
   '@atcute/identity-resolver@2.0.3(@atcute/identity@2.0.2(@atcute/lexicons@2.1.1)(@typescript/typescript6@6.0.2))(@atcute/lexicons@2.1.1)(@typescript/typescript6@6.0.2)':
@@ -5926,34 +5926,34 @@ snapshots:
 
   '@atcute/lexicons@2.1.1':
     dependencies:
-      '@atcute/uint8array': 1.2.1
+      '@atcute/uint8array': 1.2.2
       '@atcute/util-text': 1.3.4
       '@oomfware/eval': 0.1.0
       '@standard-schema/spec': 1.1.0
       esm-env: 1.2.2
 
-  '@atcute/mst@1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)':
+  '@atcute/mst@1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)':
     dependencies:
-      '@atcute/cbor': 2.3.8(@atcute/cid@2.5.0)
+      '@atcute/cbor': 2.3.9(@atcute/cid@2.5.0)
       '@atcute/cid': 2.5.0
-      '@atcute/uint8array': 1.2.1
+      '@atcute/uint8array': 1.2.2
 
-  '@atcute/multibase@1.2.5':
+  '@atcute/multibase@1.2.6':
     dependencies:
-      '@atcute/uint8array': 1.2.1
+      '@atcute/uint8array': 1.2.2
 
-  '@atcute/repo@1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)(@atcute/lexicons@2.1.1)':
+  '@atcute/repo@1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)(@atcute/lexicons@2.1.1)':
     dependencies:
-      '@atcute/car': 6.2.0(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
-      '@atcute/cbor': 2.3.8(@atcute/cid@2.5.0)
+      '@atcute/car': 6.2.2(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+      '@atcute/cbor': 2.3.9(@atcute/cid@2.5.0)
       '@atcute/cid': 2.5.0
       '@atcute/crypto': 2.4.4
       '@atcute/lexicons': 2.1.1
-      '@atcute/mst': 1.1.1(@atcute/cbor@2.3.8(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
-      '@atcute/uint8array': 1.2.1
+      '@atcute/mst': 1.1.1(@atcute/cbor@2.3.9(@atcute/cid@2.5.0))(@atcute/cid@2.5.0)
+      '@atcute/uint8array': 1.2.2
       '@mary-ext/ds-queue': 0.1.0
 
-  '@atcute/uint8array@1.2.1': {}
+  '@atcute/uint8array@1.2.2': {}
 
   '@atcute/util-fetch@2.1.0(@typescript/typescript6@6.0.2)':
     dependencies:
