@@ -15,18 +15,18 @@
     "@northskysocial/stratos-browser": "workspace:*",
     "@northskysocial/stratos-client": "workspace:*",
     "@sentry/svelte": "^11.28.0",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tailwindcss/vite": "^4.3.5",
-    "svelte": "^5.61.1",
+    "svelte": "^5.63.0",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.4"
+    "vite": "^8.4.6"
   },
   "devDependencies": {
     "@sentry/vite-plugin": "^11.28.0",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^26.6.12",
     "jsdom": "^31.3.0",
-    "svelte-check": "^4.8.1",
+    "svelte-check": "^4.8.2",
     "typescript": "npm:@typescript/typescript6@~6.0.2",
     "vitest": "^5.1.2"
   }
