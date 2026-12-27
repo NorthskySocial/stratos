@@ -80,8 +80,8 @@
   "devDependencies": {
     "@atcute/cbor": "^2.3.8",
     "@eslint/js": "^10.0.1",
-    "@stryker-mutator/core": "^10.1.1",
-    "@stryker-mutator/vitest-runner": "^10.1.1",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
     "@testcontainers/postgresql": "^12.2.3",
